@@ -11,12 +11,7 @@ const { renderEmail, FROM } = require('../Utils/emailTemplate');
 const DAILY_LIMIT = parseInt(process.env.EMAIL_DAILY_LIMIT) || 300;
 const MAX_ATTEMPTS = 5;
 
-const smtp = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: parseInt(process.env.SMTP_PORT) || 587,
-  secure: process.env.SMTP_SECURE === 'true',
-  auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-});
+const smtp = require('../Utils/transporter');
 
 function render(template, data = {}) {
   const base = { label: 'E-BLOOD', heading: 'eBlood Notification', name: data.name || '', message: data.body || '' };

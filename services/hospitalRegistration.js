@@ -1,13 +1,6 @@
 const pool = require('../Database/pg.js').getPool();
 const bcrypt = require('bcryptjs');
-const nodemailer = require('nodemailer');
-
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: parseInt(process.env.SMTP_PORT) || 587,
-  secure: process.env.SMTP_SECURE === 'true',
-  auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-});
+const transporter = require('../Utils/transporter');
 
 const MOBILE_RE = /^9\d{9}$/;
 const LANDLINE_RE = /^0\d{7,9}$/;

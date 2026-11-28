@@ -10,13 +10,6 @@ const TOKEN_TTL_MS = 10 * 60 * 1000;
 const RESEND_MS = 60 * 1000;
 const MAX_ATTEMPTS = 5;
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: parseInt(process.env.SMTP_PORT) || 587,
-  secure: process.env.SMTP_SECURE === 'true',
-  auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-});
-
 const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const GENERIC = { status: 'success', code: 200, message: 'If an account with that email exists, a reset code has been sent.' };
 
@@ -32,6 +25,7 @@ function rateLimited(ip) {
 }
 
 const { renderEmail, FROM } = require('../Utils/emailTemplate');
+const transporter = require('../Utils/transporter');
 
 function brandEmail(code, email) {
   const r = renderEmail({ label: 'PASSWORD RESET', heading: 'Reset Your Password', message: `Password reset requested for ${email}. Your code expires in 10 minutes.`, highlight: `Code: ${code}`, highlightKind: 'success' });

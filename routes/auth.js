@@ -11,16 +11,7 @@ const nodemailer = require('nodemailer');
 const { auth, checkRole } = require('../Middleware/auth');
 const pool = require('../Database/pg.js').getPool();
 
-// Configure nodemailer transport
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: parseInt(process.env.SMTP_PORT),
-  secure: process.env.SMTP_SECURE === 'true',
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS
-  }
-});
+const transporter = require('../Utils/transporter');
 
 // Helper: generate JWT token
 const generateToken = (id, roleId, orgId = null, tokenVersion = 0) => {
