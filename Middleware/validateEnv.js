@@ -7,11 +7,13 @@ const envSchema = Joi.object({
   CORS_ORIGINS: Joi.string(),
 
   // Database configuration - PostgreSQL
+  // Either DATABASE_URL (Render standard) or the individual DB_* vars.
+  DATABASE_URL: Joi.string(),
   DB_HOST: Joi.string().default('localhost'),
   DB_PORT: Joi.number().default(5432),
-  DB_NAME: Joi.string().required(),
-  DB_USER: Joi.string().required(),
-  DB_PASSWORD: Joi.string().required(),
+  DB_NAME: Joi.string().when('DATABASE_URL', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
+  DB_USER: Joi.string().when('DATABASE_URL', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
+  DB_PASSWORD: Joi.string().when('DATABASE_URL', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
 
   // JWT Authentication
   JWT_SECRET: Joi.string().required(),

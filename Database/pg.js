@@ -8,14 +8,25 @@
 
 const { Pool } = require('pg');
 
-// Database configuration from environment variables
-const dbConfig = {
-  host: process.env.DB_HOST || 'localhost',
-  port: parseInt(process.env.DB_PORT) || 5432,
-  database: process.env.DB_NAME || 'eblood',
-  user: process.env.DB_USER || 'postgres',
-  password: process.env.DB_PASSWORD || '',
-};
+// Database configuration from environment variables.
+// Prefer a single DATABASE_URL (Render's standard format); fall back to
+// individual DB_* variables for local development.
+const useConnectionString = !!process.env.DATABASE_URL;
+
+const dbConfig = useConnectionString
+  ? {
+      connectionString: process.env.DATABASE_URL,
+      // Render's managed Postgres requires SSL for external connections.
+      // Internal connections do not, so this is opt-in via DB_SSL.
+      ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+    }
+  : {
+      host: process.env.DB_HOST || 'localhost',
+      port: parseInt(process.env.DB_PORT) || 5432,
+      database: process.env.DB_NAME || 'eblood',
+      user: process.env.DB_USER || 'postgres',
+      password: process.env.DB_PASSWORD || '',
+    };
 
 // Connection pool with optimal configuration for e-Blood application
 const pool = new Pool({
@@ -58,12 +69,14 @@ async function initDatabase() {
     // Test the connection by running a simple query
     await pool.query('SELECT NOW()');
     console.log('PostgreSQL connection pool initialized');
-    console.log('Connection config:', {
-      host: dbConfig.host,
-      port: dbConfig.port,
-      database: dbConfig.database,
-      user: dbConfig.user,
-    });
+    console.log('Connection config:', useConnectionString
+      ? { using: 'DATABASE_URL', ssl: !!dbConfig.ssl }
+      : {
+          host: dbConfig.host,
+          port: dbConfig.port,
+          database: dbConfig.database,
+          user: dbConfig.user,
+        });
   } catch (err) {
     console.error('Failed to initialize PostgreSQL connection pool:', err);
     throw err;
