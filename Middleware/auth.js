@@ -33,9 +33,11 @@ exports.auth = async (req, res, next) => {
     }
 
     // Attach user info to request
+    const roleNameMap = { 1: 'ADMIN', 2: 'CUSTOMER', 3: 'HOSPITAL', 4: 'NGO', 5: 'BLOOD_BANK', 6: 'ORGANIZATION', 7: 'BUSINESS' };
     req.user = {
       id: decoded.id,
       roleId: decoded.roleId,
+      role: roleNameMap[decoded.roleId] || 'CUSTOMER',
       orgId: decoded.orgId
     };
     

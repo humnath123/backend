@@ -136,6 +136,7 @@ router.post('/camps', auth, checkRole(['HOSPITAL', 'NGO', 'ORGANIZATION', 'ADMIN
 router.post('/camps/:id/join', auth, async (req, res) => {
   try {
     const id = parseInt(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', code: 400, message: 'Invalid id' });
     const ev = await pool.query('SELECT event_id, date, title, organizer, venue, start_time, end_time, contact_phone, GPS FROM events WHERE event_id = $1', [id]);
     if (!ev.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Camp not found' });
     if (new Date(ev.rows[0].date) < new Date()) return res.status(400).json({ status: 'error', code: 400, message: 'Cannot join a past camp' });
@@ -161,6 +162,7 @@ router.post('/camps/:id/join', auth, async (req, res) => {
 router.delete('/camps/:id/join', auth, async (req, res) => {
   try {
     const id = parseInt(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', code: 400, message: 'Invalid id' });
     const r = await pool.query('DELETE FROM camp_registrations WHERE event_id = $1 AND user_id = $2 RETURNING registration_id', [id, req.user.id]);
     if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not joined' });
     const eventEmails = require('../services/eventEmails');
@@ -233,6 +235,7 @@ router.get('/rewards', auth, async (req, res) => {
 router.post('/rewards/:id/claim', auth, async (req, res) => {
   try {
     const id = parseInt(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', code: 400, message: 'Invalid id' });
     const stats = await donationStats(req.user.id);
     const rw = await pool.query('SELECT * FROM rewards WHERE reward_id = $1 AND active = 1', [id]);
     if (!rw.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Reward not found' });
@@ -270,6 +273,7 @@ router.get('/notifications', auth, async (req, res) => {
 router.put('/notifications/:id/read', auth, async (req, res) => {
   try {
     const id = parseInt(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', code: 400, message: 'Invalid id' });
     const r = await pool.query('UPDATE notifications SET is_read = 1 WHERE notification_id = $1 AND user_id = $2 RETURNING notification_id', [id, req.user.id]);
     if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Notification not found' });
     res.json({ status: 'success', code: 200, data: { notificationId: id, isRead: true }, message: 'Marked as read' });
@@ -283,6 +287,7 @@ router.put('/notifications/:id/read', auth, async (req, res) => {
 router.post('/donations/:id/confirm', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 'ADMIN']), async (req, res) => {
   try {
     const id = parseInt(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', code: 400, message: 'Invalid id' });
     const r = await pool.query(`UPDATE donation_records SET status='COMPLETED', verified_by=$1, verified_at=CURRENT_TIMESTAMP WHERE donation_id=$2 AND status <> 'COMPLETED' RETURNING donor_user_id`, [req.user.id, id]);
     if (!r.rows.length) return res.status(409).json({ status: 'error', code: 409, message: 'Not confirmable' });
     const code = await require('./business').issueDonorCode(r.rows[0].donor_user_id);
@@ -294,6 +299,7 @@ router.post('/donations/:id/confirm', auth, checkRole(['HOSPITAL', 'BLOOD_BANK',
 router.post('/donations/:id/result', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 'ADMIN']), async (req, res) => {
   try {
     const id = parseInt(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', code: 400, message: 'Invalid id' });
     const { summary, abnormal } = req.body || {};
     const d = await pool.query('SELECT donation_id, donor_user_id, donation_date FROM donation_records WHERE donation_id=$1', [id]);
     if (!d.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
