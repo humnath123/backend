@@ -36,6 +36,7 @@ const aiRouter = require('../routes/ai');
 const customerRouter = require('../routes/customer');
 const hospitalAdminRouter = require('../routes/hospital-admin');
 const orgsRouter = require('../routes/orgs');
+const locationsRouter = require('../routes/locations');
 
 const app = express();
 
@@ -90,6 +91,7 @@ app.use('/api/ai', aiRouter);
 app.use('/api', customerRouter);
 app.use('/api/hospitals', hospitalAdminRouter);
 app.use('/api', orgsRouter);
+app.use('/api', locationsRouter);
 
 // Root route
 app.get('/', (req, res) => {
