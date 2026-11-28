@@ -6,6 +6,7 @@
  */
 const nodemailer = require('nodemailer');
 const pool = require('../Database/pg.js').getPool();
+const { renderEmail } = require('../Utils/emailTemplate');
 
 const DAILY_LIMIT = parseInt(process.env.EMAIL_DAILY_LIMIT) || 300;
 const MAX_ATTEMPTS = 5;
@@ -18,35 +19,42 @@ const smtp = nodemailer.createTransport({
 });
 
 function render(template, data = {}) {
-  const brand = (inner) => `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto"><h2 style="color:#e53935">eBlood</h2>${inner}<p style="color:#999;font-size:12px">You receive this because it is essential to your eBlood account. <a href="${process.env.APP_BASE_URL}/unsubscribe?email=${encodeURIComponent(data.email || '')}">Unsubscribe</a> from non-essential mail.</p></div>`;
+  const base = { label: 'E-BLOOD', heading: 'eBlood Notification', name: data.name || '', message: data.body || '' };
   switch (template) {
     case 'event': {
       const color = data.color || '#1976d2';
-      const rows = [
+      const details = [
         ['Registered name', data.userName], ['Event', data.eventName], ['Organizer', data.organizer],
         ['Day & date', data.dayDate], ['Time (Nepal)', data.time], ['Venue', data.venue],
         ['Contact', data.contact], ['What to bring', data.bring],
-      ].filter((r) => r[1]).map((r) => `<tr><td style="padding:4px 8px;color:#666">${r[0]}</td><td style="padding:4px 8px;font-weight:bold">${r[1]}</td></tr>`).join('');
-      const qr = data.qr ? `<p>Check-in QR: <b>${data.qr}</b></p>` : '';
-      const oldNew = data.oldDetails ? `<p style="background:#fff8e1;padding:8px">Change: ${data.oldDetails} &rarr; ${data.newDetails}</p>` : '';
-      return {
-        subject: data.subject,
-        html: brand(`<div style="border-left:8px solid ${color};padding:8px 12px"><h3 style="color:${color}">${data.label}</h3>${oldNew}<table>${rows}</table>${qr}<p><a href="${data.viewLink}">View Event</a> | <a href="${data.mapLink}">Map directions</a></p>${data.reason ? `<p>Reason: ${data.reason}</p>` : ''}${data.feedback ? '<p><a href="' + data.feedback + '">Leave feedback</a></p>' : ''}</div>`),
-      };
+      ];
+      const oldNew = data.oldDetails ? `Change: ${data.oldDetails} → ${data.newDetails}` : '';
+      const message = [data.reason ? 'Reason: ' + data.reason : '', oldNew].filter(Boolean).join(' ');
+      const button = data.viewLink ? { href: data.viewLink, text: 'View Event' } : null;
+      const highlight = data.feedback ? 'Feedback requested' : '';
+      return { subject: data.subject, ...renderEmail({ label: data.label || 'EVENT', heading: data.eventName || 'Event Update', name: data.userName, message, details, button, highlight, highlightKind: 'success' }) };
     }
     case 'forgot_password':
-      return { subject: 'eBlood password reset code', html: brand(`<p>Your code is <b style="font-size:24px">${data.code}</b>. Expires in 10 minutes. Ignore this email if you did not request it.</p>`) };
+      return { subject: 'eBlood password reset code', ...renderEmail({ label: 'PASSWORD RESET', heading: 'Reset Your Password', message: `Your code is ${data.code}. It expires in 10 minutes. Ignore this email if you did not request it.`, highlight: `Code: ${data.code}`, highlightKind: 'success' }) };
     case 'donation_result':
-      return { subject: 'Your eBlood donation report', html: brand(`<p>Your donation report is ready. <a href="${data.link}">View securely</a>.</p>`) };
+      return { subject: 'Your eBlood donation report', ...renderEmail({ label: 'DONATION REPORT', heading: 'Your Donation Report Is Ready', message: 'Your donation report is ready. View it securely below.', button: data.link ? { href: data.link, text: 'View Report' } : null, highlight: 'Verified by eBlood medical staff', highlightKind: 'success' }) };
     case 'certificate':
-      return { subject: 'Your eBlood donation certificate', html: brand(`<p>Certificate ${data.certificateId} issued. <a href="${data.link}">Download</a>.</p>`) };
+      return { subject: 'Your eBlood donation certificate', ...renderEmail({ label: 'DONOR CERTIFICATE', heading: 'Your Donation Certificate', message: `Certificate ${data.certificateId} has been issued. Download it below.`, details: [['Certificate No', data.certificateId]], button: data.link ? { href: data.link, text: 'Download Certificate' } : null, highlight: 'Thank you for saving lives', highlightKind: 'success' }) };
     default:
-      return { subject: data.subject || 'eBlood notification', html: brand(`<p>${data.body || ''}</p>`) };
+      return { subject: data.subject || 'eBlood notification', ...renderEmail({ label: 'NOTIFICATION', heading: data.heading || 'eBlood Notification', name: data.name, message: data.body || '', button: data.link ? { href: data.link, text: data.buttonText || 'View' } : null }) };
   }
 }
 
-async function sendNow(to, subject, html) {
+function logoDataUri() {
+  try {
+    const b = require('fs').readFileSync(require('path').join(__dirname, '..', 'assets', 'eblood-logo.png'));
+    return 'data:image/png;base64,' + b.toString('base64');
+  } catch { return ''; }
+}
+
+async function sendNow(to, subject, html, text, attachments) {
   if (process.env.BREVO_API_KEY) {
+    const inlineHtml = html.replace(/cid:eblood-logo/g, logoDataUri());
     const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'api-key': process.env.BREVO_API_KEY },
@@ -54,24 +62,25 @@ async function sendNow(to, subject, html) {
         sender: { email: process.env.BREVO_SENDER || process.env.MAIL_FROM, name: 'eBlood' },
         to: [{ email: to }],
         subject,
-        htmlContent: html,
+        htmlContent: inlineHtml,
+        textContent: text || undefined,
       }),
     });
     if (!resp.ok) throw new Error('Brevo ' + resp.status + ': ' + (await resp.text()).slice(0, 200));
     return 'BREVO';
   }
-  await smtp.sendMail({ from: process.env.MAIL_FROM, to, subject, html });
+  await smtp.sendMail({ from: process.env.MAIL_FROM, to, subject, html, text, attachments });
   return 'SMTP';
 }
 
 // Enqueue an email. essential=true bypasses unsubscribe.
 async function enqueue({ to, subject, template, data, essential, dedupeKey }) {
-  const { subject: s, html } = render(template, { ...data, subject, email: to });
+  const r = render(template, { ...data, subject, email: to });
   await pool.query(
     `INSERT INTO email_queue (to_email, subject, template, data, essential, dedupe_key)
      VALUES ($1,$2,$3,$4,$5,$6)
      ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
-    [to, s, template || null, JSON.stringify({ html }), essential ? 1 : 0, dedupeKey || null]
+    [to, r.subject, template || null, JSON.stringify({ html: r.html, text: r.text }), essential ? 1 : 0, dedupeKey || null]
   );
 }
 
@@ -96,7 +105,7 @@ async function processQueue() {
       continue;
     }
     try {
-      const provider = await sendNow(job.to_email, job.subject, (job.data || {}).html || '');
+      const provider = await sendNow(job.to_email, job.subject, (job.data || {}).html || '', (job.data || {}).text || '');
       await pool.query(`UPDATE email_queue SET status='SENT', attempts=attempts+1 WHERE id=$1`, [job.id]);
       await pool.query(`INSERT INTO email_log (to_email, subject, template, status, provider, dedupe_key) VALUES ($1,$2,$3,'SENT',$4,$5) ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, [job.to_email, job.subject, job.template, provider, job.dedupe_key]);
     } catch (e) {

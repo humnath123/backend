@@ -1,0 +1,95 @@
+const fs = require('fs');
+const path = require('path');
+
+const LOGO_PATH = path.join(__dirname, '..', 'assets', 'eblood-logo.png');
+const LOGO_CID = 'eblood-logo';
+
+function esc(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function logoTag() {
+  return `<img src="cid:${LOGO_CID}" alt="e-Blood" width="180" style="display:block;margin:0 auto;max-width:180px;height:auto;border:0;">`;
+}
+
+function button(href, text) {
+  if (!href) return '';
+  return `<a href="${esc(href)}" style="background:#C8102E;color:#ffffff;padding:14px 28px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:700;font-size:15px;margin:8px 0;">${esc(text)}</a>`;
+}
+
+function highlightBox(kind, text) {
+  if (!text) return '';
+  const green = kind === 'success';
+  const bg = green ? '#ecfdf5' : '#fef2f2';
+  const border = green ? '#86efac' : '#fecaca';
+  const color = green ? '#15803d' : '#b91c1c';
+  return `<div style="background:${bg};border:1px solid ${border};border-radius:8px;padding:14px 16px;margin:20px 0;"><p style="color:${color};font-size:14px;font-weight:600;margin:0;">${esc(text)}</p></div>`;
+}
+
+function detailsTable(rows) {
+  const clean = (rows || []).filter((r) => r && r[1] != null && r[1] !== '');
+  if (!clean.length) return '';
+  const body = clean.map((r) => `<tr><td style="padding:6px 8px;color:#6b7280;font-size:14px;border-bottom:1px solid #f1f5f9;">${esc(r[0])}</td><td style="padding:6px 8px;color:#111827;font-size:14px;font-weight:600;border-bottom:1px solid #f1f5f9;">${esc(r[1])}</td></tr>`).join('');
+  return `<table cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f9fafb;border-radius:8px;margin:20px 0;">${body}</table>`;
+}
+
+function buildText({ label, heading, name, message, highlight, button: btn, details }) {
+  const lines = [];
+  if (label) lines.push(label);
+  if (heading) lines.push(heading);
+  lines.push('');
+  if (name) lines.push(`Dear ${name},`);
+  if (message) lines.push(message);
+  lines.push('');
+  if (highlight) lines.push(highlight);
+  (details || []).filter((r) => r && r[1] != null && r[1] !== '').forEach((r) => lines.push(`${r[0]}: ${r[1]}`));
+  if (btn && btn.href) lines.push('', `${btn.text}: ${btn.href}`);
+  lines.push('', 'Sincerely,', 'e-Blood Team', '', 'Connecting Donors. Saving Lives.', 'Automated message. Please do not reply.');
+  return lines.join('\n');
+}
+
+function renderEmail(opts) {
+  const o = opts || {};
+  const label = o.label ? `<p style="color:#C8102E;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;margin:0 0 12px;">${esc(o.label)}</p>` : '';
+  const heading = o.heading ? `<h1 style="color:#111827;font-size:24px;font-weight:700;margin:0 0 16px;">${esc(o.heading)}</h1>` : '';
+  const name = o.name ? `<p style="color:#374151;font-size:15px;line-height:1.6;margin:0 0 12px;">Dear ${esc(o.name)},</p>` : '';
+  const message = o.message ? `<p style="color:#4B5563;font-size:15px;line-height:1.6;margin:0 0 12px;">${esc(o.message)}</p>` : '';
+  const details = detailsTable(o.details);
+  const highlight = highlightBox(o.highlightKind, o.highlight);
+  const btn = o.button ? button(o.button.href, o.button.text) : '';
+  const signoff = `<p style="color:#374151;font-size:15px;margin:24px 0 0;">Sincerely,<br><span style="color:#111827;font-weight:600;">e-Blood Team</span></p>`;
+
+  const bodyHtml = `<div style="padding:32px 24px;">${label}${heading}${name}${message}${details}${highlight}${btn}${signoff}</div>`;
+
+  const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#F3F4F6;">
+<table cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#F3F4F6;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;">
+<tr><td align="center">
+<table cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb;">
+<tr><td style="background:#C8102E;height:4px;line-height:4px;font-size:0;">&nbsp;</td></tr>
+<tr><td style="padding:24px 24px 8px;">${logoTag()}</td></tr>
+${bodyHtml}
+<tr><td style="background:#f9fafb;border-top:1px solid #f1f5f9;padding:16px 24px;">
+<table cellpadding="0" cellspacing="0" border="0" width="100%"><tr>
+<td style="color:#4B5563;font-size:12px;">Connecting Donors. Saving Lives.</td>
+<td style="color:#9ca3af;font-size:11px;text-align:right;">Automated message. Please do not reply.</td>
+</tr></table>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body></html>`;
+
+  const text = buildText(o);
+  const attachments = [];
+  if (o.attachLogo !== false && fs.existsSync(LOGO_PATH)) {
+    attachments.push({ filename: 'eblood-logo.png', path: LOGO_PATH, cid: LOGO_CID });
+  }
+  if (o.attachments) attachments.push(...o.attachments);
+  return { html, text, attachments };
+}
+
+module.exports = { renderEmail, esc, LOGO_CID };

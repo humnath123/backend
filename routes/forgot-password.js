@@ -31,16 +31,11 @@ function rateLimited(ip) {
   return e.count > 20;
 }
 
+const { renderEmail } = require('../Utils/emailTemplate');
+
 function brandEmail(code, email) {
-  const mins = 10;
-  return `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto">
-    <h2 style="color:#e53935">eBlood</h2>
-    <p>Password reset requested for <b>${email}</b>.</p>
-    <p>Your code is:</p>
-    <div style="font-size:32px;letter-spacing:6px;font-weight:bold;background:#f5f5f5;padding:16px;text-align:center">${code}</div>
-    <p>This code expires in ${mins} minutes.</p>
-    <p style="color:#666;font-size:12px">Ignore this email if you did not request it.</p>
-  </div>`;
+  const r = renderEmail({ label: 'PASSWORD RESET', heading: 'Reset Your Password', message: `Password reset requested for ${email}. Your code expires in 10 minutes.`, highlight: `Code: ${code}`, highlightKind: 'success' });
+  return r.html;
 }
 
 // 1) request code
@@ -64,7 +59,8 @@ router.post('/forgot-password', async (req, res) => {
            VALUES ($1,$2,$3,$4)`,
           [email, sha256(code), new Date(now.getTime() + CODE_TTL_MS), new Date(now.getTime() + RESEND_MS)]
         );
-        transporter.sendMail({ from: process.env.MAIL_FROM, to: email, subject: 'eBlood password reset code', html: brandEmail(code, email) })
+        const r = renderEmail({ label: 'PASSWORD RESET', heading: 'Reset Your Password', message: `Password reset requested for ${email}. Your code expires in 10 minutes.`, highlight: `Code: ${code}`, highlightKind: 'success' });
+        transporter.sendMail({ from: process.env.MAIL_FROM, to: email, subject: 'eBlood password reset code', html: r.html, text: r.text, attachments: r.attachments })
           .catch((e) => console.error('reset email failed:', e.message));
       }
     }
