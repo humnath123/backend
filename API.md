@@ -128,6 +128,9 @@ Role BUSINESS (7). Businesses are admin-approved; only approved businesses can l
 | GET | `/api/offers/:id/redemptions` | BUSINESS, counts only (no donor data) |
 | POST | `/api/donations/:id/confirm` | HOSPITAL/BLOOD_BANK/ADMIN, completes donation + issues a unique code |
 
+## After donation (section 6)
+| POST | `/api/donations/:id/result` | HOSPITAL/BLOOD_BANK/ADMIN, { summary, abnormal } -> private PDF, email login link, history/next-eligible, rewards+code; abnormal handled privately |
+
 ## Migrations (safe, idempotent)
 `node scripts/migrate.js`, `migrate-locations.js`, `seed-locations.js`, `migrate-hospitals.js`, `migrate-ngo-bloodbank.js`, `migrate-auth-org.js`.
 Seed locations verifies totals 7/77/753/6743.
