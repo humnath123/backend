@@ -23,9 +23,9 @@ const transporter = nodemailer.createTransport({
 });
 
 // Helper: generate JWT token
-const generateToken = (id, roleId, orgId = null) => {
+const generateToken = (id, roleId, orgId = null, tokenVersion = 0) => {
   return jwt.sign(
-    { id, roleId, orgId },
+    { id, roleId, orgId, tv: tokenVersion },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN }
   );
@@ -433,7 +433,7 @@ router.post(
       }
 
       // Generate token
-      const token = generateToken(user.user_id, user.role_id, user.org_id);
+      const token = generateToken(user.user_id, user.role_id, user.org_id, user.token_version || 0);
 
       res.json({
         status: 'success',

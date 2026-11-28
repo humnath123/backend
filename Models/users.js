@@ -57,11 +57,11 @@ async function findById(userId) {
 async function findByEmail(email) {
   try {
     const result = await pool.query(
-      `SELECT user_id, org_id, full_name, email, mobile, password_hash,
-               date_of_birth, blood_group, province, district, municipality, ward,
-               gender, photo_url, GPS, role_id, is_email_verified, address,
-               last_donation_date, available_to_donate,
-               last_login, created_at, updated_at
+       `SELECT user_id, org_id, full_name, email, mobile, password_hash,
+                date_of_birth, blood_group, province, district, municipality, ward,
+                gender, photo_url, GPS, role_id, is_email_verified, address,
+                last_donation_date, available_to_donate, token_version,
+                last_login, created_at, updated_at
        FROM users WHERE email = $1`,
       [email]
     );

@@ -102,7 +102,7 @@ router.get('/camps', auth, async (req, res) => {
 });
 
 // @route POST /api/camps  (HOSPITAL/NGO/ADMIN)
-router.post('/camps', auth, checkRole(['HOSPITAL', 'NGO', 'ADMIN']), async (req, res) => {
+router.post('/camps', auth, checkRole(['HOSPITAL', 'NGO', 'ORGANIZATION', 'ADMIN']), async (req, res) => {
   try {
     const b = req.body || {};
     if (!b.title || !b.date) return res.status(400).json({ status: 'error', code: 400, message: 'title and date required' });
@@ -110,6 +110,11 @@ router.post('/camps', auth, checkRole(['HOSPITAL', 'NGO', 'ADMIN']), async (req,
       const n = await pool.query('SELECT status FROM ngos WHERE user_id = $1 ORDER BY id DESC LIMIT 1', [req.user.id]);
       const status = n.rows[0] ? n.rows[0].status : 'UNVERIFIED';
       if (status !== 'VERIFIED') return res.status(403).json({ status: 'error', code: 403, message: 'NGO must be verified to publish camps' });
+    }
+    if (req.user.roleId === 6) {
+      const o = await pool.query('SELECT status FROM org_accounts WHERE user_id = $1 ORDER BY id DESC LIMIT 1', [req.user.id]);
+      const status = o.rows[0] ? o.rows[0].status : 'UNVERIFIED';
+      if (status !== 'VERIFIED') return res.status(403).json({ status: 'error', code: 403, message: 'Organization must be verified to publish camps' });
     }
     const r = await pool.query(
       `INSERT INTO events (title, description, category, date, start_time, end_time, venue, address,

@@ -24,7 +24,14 @@ exports.auth = async (req, res, next) => {
     
     // Verify token
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    
+
+    // Invalidate tokens after a password reset (token_version mismatch)
+    const pool = require('../Database/pg.js').getPool();
+    const r = await pool.query('SELECT token_version FROM users WHERE user_id = $1', [decoded.id]);
+    if (!r.rows.length || (r.rows[0].token_version || 0) !== (decoded.tv || 0)) {
+      return res.status(401).json({ status: 'error', code: 401, message: 'Session expired. Please log in again.' });
+    }
+
     // Attach user info to request
     req.user = {
       id: decoded.id,

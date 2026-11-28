@@ -180,12 +180,12 @@ router.post('/blood-banks/:id/resubmit', auth, async (req, res) => {
 
 // ---------------- ADMIN (NGO + BLOOD BANK) ----------------
 async function adminList(kind, status, req, res) {
-  const table = kind === 'NGO' ? 'ngos' : 'blood_banks';
+  const table = kind === 'NGO' ? 'ngos' : kind === 'ORGANIZATION' ? 'org_accounts' : 'blood_banks';
   const r = await pool.query(`SELECT id, name, official_email, status, created_at FROM ${table} WHERE status = $1 ORDER BY created_at ASC`, [status]);
   res.json({ status: 'success', code: 200, data: r.rows.map((x) => ({ ...x, created_at: iso(x.created_at) })), message: 'List' });
 }
 async function adminDetail(kind, id, req, res) {
-  const table = kind === 'NGO' ? 'ngos' : 'blood_banks';
+  const table = kind === 'NGO' ? 'ngos' : kind === 'ORGANIZATION' ? 'org_accounts' : 'blood_banks';
   const r = await pool.query(`SELECT * FROM ${table} WHERE id = $1`, [id]);
   if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
   const docs = await pool.query('SELECT id, doc_type, file_name, mime, size FROM org_documents WHERE org_type=$1 AND org_id=$2', [kind, id]);
@@ -198,7 +198,7 @@ async function adminDoc(kind, id, docId, req, res) {
   res.json({ status: 'success', code: 200, data: { id: doc.id, docType: doc.doc_type, fileName: doc.file_name, mime: doc.mime, size: doc.size, contentBase64: doc.content_base64 }, message: 'Document' });
 }
 async function adminSet(kind, id, status, extra, req, res) {
-  const table = kind === 'NGO' ? 'ngos' : 'blood_banks';
+  const table = kind === 'NGO' ? 'ngos' : kind === 'ORGANIZATION' ? 'org_accounts' : 'blood_banks';
   const set = status === 'REJECTED'
     ? `status='REJECTED', rejection_reason=$2, reviewed_by=$3, reviewed_at=CURRENT_TIMESTAMP`
     : `status=$2, rejection_reason=NULL, reviewed_by=$3, reviewed_at=CURRENT_TIMESTAMP`;
@@ -301,6 +301,88 @@ router.post('/blood-banks/:id/reserve', auth, async (req, res) => {
     console.error('reserve error:', e.message);
     res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
   } finally { client.release(); }
+});
+
+// ---------------- ORGANIZATION ----------------
+const ORG_TYPES_ORG = ['College', 'School', 'Company', 'Youth Club', 'Community Group', 'Other'];
+router.post('/organizations/register', async (req, res) => {
+  try {
+    const { documents, ...d } = req.body || {};
+    const errors = {};
+    for (const f of ['name', 'type', 'official_email', 'password', 'contact_person_name', 'contact_person_mobile']) if (!d[f]) errors[f] = `${f} required`;
+    if (d.type && !ORG_TYPES_ORG.includes(d.type)) errors.type = 'Invalid type';
+    if (d.pan && !PAN_RE.test(d.pan)) errors.pan = 'PAN must be 9 digits';
+    if (d.contact_person_mobile && !MOBILE_RE.test(d.contact_person_mobile)) errors.contact_person_mobile = 'Mobile must be 10 digits starting with 9';
+    if (d.phone && !(MOBILE_RE.test(d.phone) || LANDLINE_RE.test(d.phone))) errors.phone = 'Invalid phone';
+    if (d.password && d.password.length < 8) errors.password = 'Password must be at least 8 characters';
+    Object.assign(errors, await validateLocation(d.province_id, d.district_id, d.municipality_id, d.ward));
+    if (fieldErrors(errors)) return res.status(400).json({ status: 'error', code: 400, message: 'Validation failed', fieldErrors: errors });
+    const hash = await bcrypt.hash(d.password, 12);
+    const email = d.official_email.trim().toLowerCase();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const u = await client.query(
+        `INSERT INTO users (username, full_name, email, mobile, password_hash, role, role_id, is_email_verified, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,'ORGANIZATION',6,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING user_id`,
+        [`org_${Date.now()}`, d.contact_person_name, email, d.contact_person_mobile, hash]);
+      const userId = u.rows[0].user_id;
+      const o = await client.query(
+        `INSERT INTO org_accounts (user_id, name, type, registration_number, issuing_office, pan, description, official_email, phone, website,
+           contact_person_name, contact_person_position, contact_person_mobile, province_id, district_id, municipality_id, ward, street, status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'UNVERIFIED') RETURNING id`,
+        [userId, d.name, d.type, d.registration_number || null, d.issuing_office || null, d.pan || null, d.description || null, email,
+         d.phone || null, d.website || null, d.contact_person_name, d.contact_person_position || null, d.contact_person_mobile,
+         d.province_id, d.district_id, d.municipality_id, d.ward, d.street || null]);
+      const orgId = o.rows[0].id;
+      const p = parseDoc((documents || []).find((x) => x.docType === 'registration_certificate'));
+      if (!p.error) await client.query(
+        `INSERT INTO org_documents (org_type, org_id, doc_type, file_name, mime, size, content_base64) VALUES ('ORGANIZATION',$1,'registration_certificate',$2,$3,$4,$5)`,
+        [orgId, p.fileName, p.mime, p.size, p.buf.toString('base64')]);
+      await client.query('COMMIT');
+      res.status(201).json({ status: 'success', code: 201, data: { orgId, status: 'UNVERIFIED' }, message: 'Organization registered. Can login; cannot publish until verified.' });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      if (e.code === '23505') return res.status(409).json({ status: 'error', code: 409, message: 'Email already registered' });
+      throw e;
+    } finally { client.release(); }
+  } catch (e) { console.error('org register error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
+});
+
+router.post('/organizations/:id/resubmit', auth, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const own = await pool.query('SELECT status FROM org_accounts WHERE id=$1 AND user_id=$2', [id, req.user.id]);
+    if (!own.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
+    if (own.rows[0].status !== 'REJECTED') return res.status(400).json({ status: 'error', code: 400, message: 'Only rejected can resubmit' });
+    const { documents, ...d } = req.body || {};
+    const errors = {};
+    Object.assign(errors, await validateLocation(d.province_id, d.district_id, d.municipality_id, d.ward));
+    if (fieldErrors(errors)) return res.status(400).json({ status: 'error', code: 400, message: 'Validation failed', fieldErrors: errors });
+    await pool.query(
+      `UPDATE org_accounts SET name=$1, type=$2, registration_number=$3, issuing_office=$4, pan=$5, description=$6, phone=$7, website=$8,
+         contact_person_name=$9, contact_person_position=$10, contact_person_mobile=$11, province_id=$12, district_id=$13, municipality_id=$14, ward=$15, street=$16,
+         status='UNVERIFIED', rejection_reason=NULL, reviewed_by=NULL, reviewed_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=$17`,
+      [d.name, d.type, d.registration_number || null, d.issuing_office || null, d.pan || null, d.description || null, d.phone || null, d.website || null,
+       d.contact_person_name, d.contact_person_position || null, d.contact_person_mobile, d.province_id, d.district_id, d.municipality_id, d.ward, d.street || null, id]);
+    res.json({ status: 'success', code: 200, data: { orgId: id, status: 'UNVERIFIED' }, message: 'Resubmitted' });
+  } catch (e) { console.error('org resubmit error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
+});
+
+router.get('/organizations/admin/pending', auth, checkRole(['ADMIN']), (req, res) => adminList('ORGANIZATION', 'UNVERIFIED', req, res).catch(handle500(res)));
+router.get('/organizations/admin/:id', auth, checkRole(['ADMIN']), (req, res) => adminDetail('ORGANIZATION', parseInt(req.params.id), req, res).catch(handle500(res)));
+router.get('/organizations/admin/:id/documents/:docId', auth, checkRole(['ADMIN']), (req, res) => adminDoc('ORGANIZATION', parseInt(req.params.id), parseInt(req.params.docId), req, res).catch(handle500(res)));
+router.put('/organizations/admin/:id/verify', auth, checkRole(['ADMIN']), async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const docs = await pool.query("SELECT id FROM org_documents WHERE org_type='ORGANIZATION' AND org_id=$1 AND doc_type='registration_certificate'", [id]);
+    if (!docs.rows.length) return res.status(400).json({ status: 'error', code: 400, message: 'Verification requires a document' });
+    return adminSet('ORGANIZATION', id, 'VERIFIED', null, req, res);
+  } catch (e) { handle500(res)(e); }
+});
+router.put('/organizations/admin/:id/reject', auth, checkRole(['ADMIN']), (req, res) => {
+  if (!(req.body || {}).reason) return res.status(400).json({ status: 'error', code: 400, message: 'reason required' });
+  return adminSet('ORGANIZATION', parseInt(req.params.id), 'REJECTED', req.body.reason, req, res).catch(handle500(res));
 });
 
 module.exports = router;
