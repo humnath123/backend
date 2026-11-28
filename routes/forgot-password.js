@@ -31,7 +31,7 @@ function rateLimited(ip) {
   return e.count > 20;
 }
 
-const { renderEmail } = require('../Utils/emailTemplate');
+const { renderEmail, FROM } = require('../Utils/emailTemplate');
 
 function brandEmail(code, email) {
   const r = renderEmail({ label: 'PASSWORD RESET', heading: 'Reset Your Password', message: `Password reset requested for ${email}. Your code expires in 10 minutes.`, highlight: `Code: ${code}`, highlightKind: 'success' });
@@ -60,7 +60,7 @@ router.post('/forgot-password', async (req, res) => {
           [email, sha256(code), new Date(now.getTime() + CODE_TTL_MS), new Date(now.getTime() + RESEND_MS)]
         );
         const r = renderEmail({ label: 'PASSWORD RESET', heading: 'Reset Your Password', message: `Password reset requested for ${email}. Your code expires in 10 minutes.`, highlight: `Code: ${code}`, highlightKind: 'success' });
-        transporter.sendMail({ from: process.env.MAIL_FROM, to: email, subject: 'eBlood password reset code', html: r.html, text: r.text, attachments: r.attachments })
+        transporter.sendMail({ from: FROM, to: email, subject: 'eBlood password reset code', html: r.html, text: r.text, attachments: r.attachments })
           .catch((e) => console.error('reset email failed:', e.message));
       }
     }

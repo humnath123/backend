@@ -6,7 +6,7 @@
  */
 const nodemailer = require('nodemailer');
 const pool = require('../Database/pg.js').getPool();
-const { renderEmail } = require('../Utils/emailTemplate');
+const { renderEmail, FROM } = require('../Utils/emailTemplate');
 
 const DAILY_LIMIT = parseInt(process.env.EMAIL_DAILY_LIMIT) || 300;
 const MAX_ATTEMPTS = 5;
@@ -69,7 +69,7 @@ async function sendNow(to, subject, html, text, attachments) {
     if (!resp.ok) throw new Error('Brevo ' + resp.status + ': ' + (await resp.text()).slice(0, 200));
     return 'BREVO';
   }
-  await smtp.sendMail({ from: process.env.MAIL_FROM, to, subject, html, text, attachments });
+  await smtp.sendMail({ from: FROM, to, subject, html, text, attachments });
   return 'SMTP';
 }
 

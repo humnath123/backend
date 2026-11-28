@@ -503,11 +503,11 @@ router.post(
       // In a real implementation, store the token hash in DB with expiry
       // For now, just send email
       const resetUrl = `${process.env.APP_BASE_URL}/password-reset?token=${resetToken}`;
-      const { renderEmail } = require('../Utils/emailTemplate');
+      const { renderEmail, FROM } = require('../Utils/emailTemplate');
       const r = renderEmail({ label: 'PASSWORD RESET', heading: 'Reset Your Password', name: user.full_name || user.email, message: 'We received a request to reset your password. Click the button below to create a new password.', button: { href: resetUrl, text: 'Reset Password' }, highlight: 'This link will expire in 1 hour', highlightKind: 'success' });
 
       await transporter.sendMail({
-        from: process.env.MAIL_FROM,
+        from: FROM,
         to: user.email,
         subject: 'Password Reset - e-Blood',
         html: r.html,

@@ -3,6 +3,7 @@ const path = require('path');
 
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'eblood-logo.png');
 const LOGO_CID = 'eblood-logo';
+const FROM = `"e-Blood" <${process.env.MAIL_FROM || process.env.SMTP_USER}>`;
 
 function esc(v) {
   return String(v == null ? '' : v)
@@ -92,4 +93,4 @@ ${bodyHtml}
   return { html, text, attachments };
 }
 
-module.exports = { renderEmail, esc, LOGO_CID };
+module.exports = { renderEmail, esc, LOGO_CID, FROM };

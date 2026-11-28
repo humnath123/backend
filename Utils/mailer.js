@@ -1,5 +1,5 @@
 const nodemailer = require('nodemailer');
-const { renderEmail } = require('./emailTemplate');
+const { renderEmail, FROM } = require('./emailTemplate');
 
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
@@ -12,7 +12,7 @@ async function sendEmail(options) {
   try {
     const r = renderEmail(options.template || {});
     const mailOptions = {
-      from: `e-Blood ${process.env.MAIL_FROM}`,
+      from: FROM,
       to: options.to,
       subject: options.subject,
       html: r.html,

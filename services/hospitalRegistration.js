@@ -179,10 +179,10 @@ async function resubmit(hospitalId, userId, data, docs) {
 
 async function sendReviewEmail(email, subject, text) {
   try {
-    const { renderEmail } = require('../Utils/emailTemplate');
+    const { renderEmail, FROM } = require('../Utils/emailTemplate');
     const approved = /approv/i.test(subject);
     const r = renderEmail({ label: 'ACCOUNT STATUS', heading: subject.replace(/ - eBlood/i, ''), message: text, highlight: approved ? 'Your account is now active' : 'Please review and resubmit your application', highlightKind: approved ? 'success' : 'urgent' });
-    await transporter.sendMail({ from: process.env.MAIL_FROM, to: email, subject, html: r.html, text: r.text, attachments: r.attachments });
+    await transporter.sendMail({ from: FROM, to: email, subject, html: r.html, text: r.text, attachments: r.attachments });
   } catch (e) {
     console.error('Review email failed:', e.message);
   }
