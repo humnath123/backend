@@ -16,9 +16,9 @@ const useConnectionString = !!process.env.DATABASE_URL;
 const dbConfig = useConnectionString
   ? {
       connectionString: process.env.DATABASE_URL,
-      // Render's managed Postgres requires SSL for external connections.
-      // Internal connections do not, so this is opt-in via DB_SSL.
-      ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+      // Render's managed Postgres requires SSL. rejectUnauthorized:false
+      // avoids CA issues with the managed cert.
+      ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
     }
   : {
       host: process.env.DB_HOST || 'localhost',
