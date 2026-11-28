@@ -80,6 +80,16 @@ app.use('/api/transportation', transportationRouter);
 app.use('/api/events', eventsRouter);
 app.use('/api/inventory', inventoryRouter);
 
+// Root route
+app.get('/', (req, res) => {
+  res.json({
+    status: 'success',
+    message: 'e-Blood Backend API',
+    docs: '/api-docs',
+    health: '/health'
+  });
+});
+
 // Health check route
 app.get('/health', healthCheckHandler);
 
