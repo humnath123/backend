@@ -131,6 +131,14 @@ Role BUSINESS (7). Businesses are admin-approved; only approved businesses can l
 ## After donation (section 6)
 | POST | `/api/donations/:id/result` | HOSPITAL/BLOOD_BANK/ADMIN, { summary, abnormal } -> private PDF, email login link, history/next-eligible, rewards+code; abnormal handled privately |
 
+## Certificates (section 7)
+Auto-issued after a confirmed donation result: registered name, date, unique number, QR, signatures (Surav, Humanth, Prashant). Emailed once.
+| GET | `/api/certificates/user/:userId` | own or admin |
+| POST | `/api/certificates/generate` | HOSPITAL/BLOOD_BANK/ADMIN, { donationId, donorId } |
+| GET | `/api/certificates/:id` | download/metadata (410 if revoked) |
+| POST | `/api/certificates/:id/revoke` | ADMIN |
+| POST | `/api/certificates/:id/reissue` | ADMIN/HOSPITAL/BLOOD_BANK, resend email |
+
 ## Migrations (safe, idempotent)
 `node scripts/migrate.js`, `migrate-locations.js`, `seed-locations.js`, `migrate-hospitals.js`, `migrate-ngo-bloodbank.js`, `migrate-auth-org.js`.
 Seed locations verifies totals 7/77/753/6743.
