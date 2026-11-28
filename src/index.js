@@ -38,6 +38,8 @@ const hospitalAdminRouter = require('../routes/hospital-admin');
 const orgsRouter = require('../routes/orgs');
 const locationsRouter = require('../routes/locations');
 const forgotPasswordRouter = require('../routes/forgot-password');
+const emailRouter = require('../routes/email');
+const emailService = require('../services/email');
 
 const app = express();
 
@@ -94,6 +96,7 @@ app.use('/api/hospitals', hospitalAdminRouter);
 app.use('/api', orgsRouter);
 app.use('/api', locationsRouter);
 app.use('/api/auth', forgotPasswordRouter);
+app.use('/api', emailRouter);
 
 // Root route
 app.get('/', (req, res) => {
@@ -136,6 +139,7 @@ let server;
 initDatabase()
   .then(() => {
     console.log('Database pool initialized successfully');
+    emailService.startWorker();
     if (process.env.NODE_ENV === 'test') return;
     server = app.listen(PORT, () => {
       console.log(`e-Blood backend running on port ${PORT}`);
