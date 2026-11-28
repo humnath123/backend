@@ -52,9 +52,9 @@ async function dispatchAlerts(bloodBankId, bloodGroup, component) {
     `SELECT a.*, u.email, u.full_name FROM stock_alerts a
      JOIN users u ON u.user_id = a.user_id
      WHERE a.notified = 0
-       AND (a.blood_group IS NULL OR a.blood_group = $2)
-       AND (a.component IS NULL OR a.component = $3)`,
-    [bloodBankId, bloodGroup, component]
+       AND (a.blood_group IS NULL OR a.blood_group = $1)
+       AND (a.component IS NULL OR a.component = $2)`,
+    [bloodGroup, component]
   );
   for (const a of alerts.rows) {
     await email.enqueue({

@@ -13,7 +13,7 @@ async function call(method, path, body, token) {
   // approved blood bank via DB
   const bb = await pool.query(
     `INSERT INTO blood_banks (name, operator_type, licence_number, official_email, status, district_id, latitude, longitude)
-     VALUES ('Avail Bank','Private','AVL'+${R},'av${R}@e.com','APPROVED',23,27.65,85.35) RETURNING id`);
+     VALUES ('Avail Bank','Private','AVL${R}','av${R}@e.com','APPROVED',23,27.65,85.35) RETURNING id`);
   const bankId = bb.rows[0].id;
 
   // customer + alert
