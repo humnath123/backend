@@ -83,7 +83,9 @@ exports.checkRole = (allowedRoles) => {
       2: 'CUSTOMER', 
       3: 'HOSPITAL',
       4: 'NGO',
-      5: 'BLOOD_BANK'
+      5: 'BLOOD_BANK',
+      6: 'ORGANIZATION',
+      7: 'BUSINESS'
     };
     
     const userRoleName = roleNameMap[req.user.roleId];

@@ -15,6 +15,7 @@ async function call(method, path, body, token) {
   console.log('biz login blocked', (await call('POST', '/api/auth/login', { email: bizEmail, password: 'password123' })).status);
   console.log('approve biz', (await call('PUT', '/api/businesses/admin/' + reg.json.data.businessId + '/approve', null, atok)).status);
   const biz = await call('POST', '/api/auth/login', { email: bizEmail, password: 'password123' });
+  console.log('biz login', biz.status, biz.json.data ? biz.json.data.user.role : biz.json.message);
   const btok = biz.json.data.token;
   const offer = await call('POST', '/api/offers', { title: 'Free Tea', discount: '10%', expiry: '2027-01-01', total_limit: 100, terms: 'one per donor' }, btok);
   console.log('offer', offer.status, JSON.stringify(offer.json.data));
