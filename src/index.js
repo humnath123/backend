@@ -41,6 +41,7 @@ const forgotPasswordRouter = require('../routes/forgot-password');
 const emailRouter = require('../routes/email');
 const emailService = require('../services/email');
 const availabilityRouter = require('../routes/availability');
+const deliveriesRouter = require('../routes/deliveries');
 
 const app = express();
 
@@ -99,6 +100,7 @@ app.use('/api', locationsRouter);
 app.use('/api/auth', forgotPasswordRouter);
 app.use('/api', emailRouter);
 app.use('/api', availabilityRouter);
+app.use('/api', deliveriesRouter);
 
 // Root route
 app.get('/', (req, res) => {
