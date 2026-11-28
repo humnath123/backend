@@ -35,6 +35,9 @@ const inventoryRouter = require('../routes/inventory');
 
 const app = express();
 
+// Trust the first proxy (Render) so express-rate-limit sees the real client IP
+app.set('trust proxy', 1);
+
 // Security middleware
 app.use(helmet());
 const corsOrigin = (origin, cb) => {
