@@ -119,8 +119,7 @@ router.post(
       res.status(500).json({
         status: 'error',
         code: 500,
-        message: 'Server error during registration',
-        debug: err.message
+        message: 'Server error during registration'
       });
     }
   }

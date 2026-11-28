@@ -91,25 +91,15 @@ async function create(userData, transactionClient = null) {
       client = transactionClient;
     }
     
-    // Generate user_id if not provided (using sequence for consistent ID assignment)
-    // In PostgreSQL, SERIAL uses a sequence behind the scenes
-    let userId = userData.user_id;
-    if (!userId) {
-      // Get next value from seq_users sequence
-      const seqResult = await client.query(
-        `SELECT nextval('seq_users')`
-      );
-      userId = seqResult.rows[0].nextval;
-    }
-    
+    // Let the table's default sequence assign user_id (avoids seq_users drift).
     const fullName = userData.full_name.trim();
     const nameParts = fullName.split(/\s+/);
-    const emailPrefix = userData.email.toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 38);
-    const username = `${emailPrefix || 'user'}_${userId}`;
-    
+    const emailPrefix = userData.email.toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 30);
+    const username = `${emailPrefix || 'user'}_${Date.now()}`;
+
     const result = await client.query(
       `INSERT INTO users (
-        user_id, username, org_id, full_name, first_name, last_name,
+        username, org_id, full_name, first_name, last_name,
         email, mobile, phone, password_hash,
         date_of_birth, blood_group, province, district, municipality, ward,
         gender, photo_url, GPS, role, role_id, is_email_verified,
@@ -118,14 +108,13 @@ async function create(userData, transactionClient = null) {
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
         $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-        $21, $22, $23, $24, $25, $26, $27, $28
+        $21, $22, $23, $24, $25, $26, $27
       ) RETURNING user_id, username, org_id, full_name, email, mobile, password_hash,
                 date_of_birth, blood_group, province, district, municipality, ward,
                 gender, photo_url, GPS, role_id, is_email_verified, address,
                 last_donation_date, available_to_donate,
                 last_login, created_at, updated_at`,
       [
-        userId,
         username,
         userData.org_id ?? null,
         userData.full_name,
