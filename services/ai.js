@@ -54,7 +54,7 @@ async function chat(messages, language) {
       ...messages,
     ],
     temperature: 0.4,
-    max_tokens: 600,
+    max_tokens: 900,
   };
 
   const resp = await fetch(`${baseUrl}/chat/completions`, {
@@ -74,7 +74,10 @@ async function chat(messages, language) {
   }
 
   const data = await resp.json();
-  const reply = data?.choices?.[0]?.message?.content?.trim();
+  const msg = data?.choices?.[0]?.message;
+  // Some NVIDIA models are "reasoning" models: the answer may be in
+  // content, or (when content is null) in reasoning_content.
+  const reply = (msg?.content && msg.content.trim()) || (msg?.reasoning_content && msg.reasoning_content.trim());
   if (!reply) {
     const err = new Error('Empty AI response');
     err.status = 502;
