@@ -290,4 +290,23 @@ router.post('/donations/:id/confirm', auth, checkRole(['HOSPITAL', 'BLOOD_BANK',
   } catch (e) { console.error('donation confirm error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
 });
 
+// @route POST /api/donations/:id/result  (authorized staff)
+router.post('/donations/:id/result', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 'ADMIN']), async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const { summary, abnormal } = req.body || {};
+    const d = await pool.query('SELECT donation_id, donor_user_id, donation_date FROM donation_records WHERE donation_id=$1', [id]);
+    if (!d.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
+    const pdf = Buffer.from(`%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length 60>>stream\nBT /F1 12 Tf 20 100 Td (eBlood Donation Report) Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF`).toString('base64');
+    await pool.query(`UPDATE donation_records SET status='COMPLETED', result_summary=$1, result_abnormal=$2, report_base64=$3, verified_by=$4, verified_at=CURRENT_TIMESTAMP WHERE donation_id=$5`,
+      [summary || null, abnormal ? 1 : 0, pdf, req.user.id, id]);
+    const u = await pool.query('SELECT email, full_name FROM users WHERE user_id=$1', [d.rows[0].donor_user_id]);
+    const email = require('../services/email');
+    await email.enqueue({ to: u.rows[0].email, template: 'donation_result', essential: true, dedupeKey: 'result:' + id, data: { link: `${process.env.APP_BASE_URL}/login` } });
+    await pool.query(`INSERT INTO notifications (user_id,type,title,body) VALUES ($1,'DONATION','Donation report ready',$2)`, [d.rows[0].donor_user_id, abnormal ? 'Please contact medical staff about your results.' : 'Your report is ready.']).catch(() => {});
+    const code = await require('./business').issueDonorCode(d.rows[0].donor_user_id);
+    res.json({ status: 'success', code: 200, data: { donationId: id, abnormal: !!abnormal, promoCode: code ? code.code : null }, message: 'Result saved' + (abnormal ? '. Contact medical staff.' : '') });
+  } catch (e) { console.error('result error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
+});
+
 module.exports = router;
