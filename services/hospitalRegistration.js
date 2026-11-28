@@ -123,8 +123,9 @@ async function register(data, docs) {
   } catch (e) {
     await client.query('ROLLBACK');
     if (e.code === '23505') {
-      const msg = /official_email/.test(e.constraint || '') ? 'Email already registered' : 'Licence number already registered';
-      return { errors: { [ /official_email/.test(e.constraint || '') ? 'official_email' : 'licence_number' ]: msg } };
+      const isEmail = /official_email/.test(e.constraint || '') || /email/.test(e.constraint || '');
+      const msg = isEmail ? 'Email already registered' : `Already registered (${e.constraint || 'unique violation'})`;
+      return { errors: { [isEmail ? 'official_email' : 'licence_number']: msg } };
     }
     throw e;
   } finally {
