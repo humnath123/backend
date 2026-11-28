@@ -96,6 +96,12 @@ Blood bank body: name, operator_type (Government|Hospital-based|Red Cross|Privat
 
 Organization body: name, type (College|School|Company|Youth Club|Community Group|Other), registration_number, issuing_office, pan, description, official_email, phone, website, contact_person_name, contact_person_position, contact_person_mobile, province_id, district_id, municipality_id, ward, street, documents[{docType:'registration_certificate'}].
 
+## Email (section 1)
+Provider: HTTPS API (Brevo) if `BREVO_API_KEY` set, else SMTP fallback. Queue + retries (5, backoff), daily limit `EMAIL_DAILY_LIMIT` (default 300), delivery log, templates, unsubscribe for non-essential mail. Worker runs every 15s (note: free servers sleep, delaying jobs).
+| POST | `/api/email/unsubscribe` | { email } |
+| GET | `/api/email/logs` | ADMIN, delivery log |
+| GET | `/api/email/status` | ADMIN, queue counts + sentToday/limit |
+
 ## Migrations (safe, idempotent)
 `node scripts/migrate.js`, `migrate-locations.js`, `seed-locations.js`, `migrate-hospitals.js`, `migrate-ngo-bloodbank.js`, `migrate-auth-org.js`.
 Seed locations verifies totals 7/77/753/6743.
