@@ -305,7 +305,8 @@ router.post('/donations/:id/result', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 
     await email.enqueue({ to: u.rows[0].email, template: 'donation_result', essential: true, dedupeKey: 'result:' + id, data: { link: `${process.env.APP_BASE_URL}/login` } });
     await pool.query(`INSERT INTO notifications (user_id,type,title,body) VALUES ($1,'DONATION','Donation report ready',$2)`, [d.rows[0].donor_user_id, abnormal ? 'Please contact medical staff about your results.' : 'Your report is ready.']).catch(() => {});
     const code = await require('./business').issueDonorCode(d.rows[0].donor_user_id);
-    res.json({ status: 'success', code: 200, data: { donationId: id, abnormal: !!abnormal, promoCode: code ? code.code : null }, message: 'Result saved' + (abnormal ? '. Contact medical staff.' : '') });
+    const cert = await require('./certificates').issueCertificate(id, d.rows[0].donor_user_id).catch(() => null);
+    res.json({ status: 'success', code: 200, data: { donationId: id, abnormal: !!abnormal, promoCode: code ? code.code : null, certificateId: cert }, message: 'Result saved' + (abnormal ? '. Contact medical staff.' : '') });
   } catch (e) { console.error('result error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
 });
 
