@@ -102,6 +102,10 @@ Provider: HTTPS API (Brevo) if `BREVO_API_KEY` set, else SMTP fallback. Queue + 
 | GET | `/api/email/logs` | ADMIN, delivery log |
 | GET | `/api/email/status` | ADMIN, queue counts + sentToday/limit |
 
+## Blood availability (section 3)
+| GET | `/api/blood-availability` | ?blood_group=&component=&district_id=&lat=&lon= -> approved banks, real unexpired available units, lastUpdate, distanceKm |
+| POST | `/api/blood-availability/notify` | { blood_group, component, district_id } -> alert; email+notification sent when matching stock is added |
+
 ## Migrations (safe, idempotent)
 `node scripts/migrate.js`, `migrate-locations.js`, `seed-locations.js`, `migrate-hospitals.js`, `migrate-ngo-bloodbank.js`, `migrate-auth-org.js`.
 Seed locations verifies totals 7/77/753/6743.
