@@ -6,6 +6,8 @@ const { auth, checkRole } = require('../Middleware/auth');
 const email = require('../services/email');
 
 const SIGNERS = 'Surav, Humanth, Prashant';
+const BACKEND_URL = process.env.BACKEND_PUBLIC_URL || 'https://backend-9x7p.onrender.com';
+const certLink = (id) => `${BACKEND_URL}/api/certificates/${id}/download`;
 
 async function issueCertificate(donationId, donorId) {
   const d = await pool.query('SELECT donation_id, blood_group, donation_date FROM donation_records WHERE donation_id=$1', [donationId]);
@@ -18,7 +20,7 @@ async function issueCertificate(donationId, donorId) {
      VALUES ($1,$2,$3,$4,$5,$6,'Whole Blood',1,$7,1,$8,$9) RETURNING certificate_id`,
     [num, donationId, donorId, u.rows[0].full_name, d.rows[0].blood_group, d.rows[0].donation_date, qr, qr, SIGNERS]
   );
-  await email.enqueue({ to: u.rows[0].email, template: 'certificate', essential: true, dedupeKey: 'cert:' + num, data: { certificateId: num, link: `${process.env.APP_BASE_URL}/certificates/${num}` } });
+  await email.enqueue({ to: u.rows[0].email, template: 'certificate', essential: true, dedupeKey: 'cert:' + num, data: { certificateId: num, link: certLink(num) } });
   await pool.query('UPDATE certificates SET emailed=1 WHERE certificate_id=$1', [num]);
   return r.rows[0].certificate_id;
 }
@@ -107,7 +109,7 @@ router.post('/:id/reissue', auth, checkRole(['ADMIN', 'HOSPITAL', 'BLOOD_BANK'])
   const r = await pool.query('SELECT donor_id, donor_name, certificate_id FROM certificates WHERE certificate_id=$1 AND revoked=0', [req.params.id]);
   if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found or revoked' });
   const u = await pool.query('SELECT email FROM users WHERE user_id=$1', [r.rows[0].donor_id]);
-  await email.enqueue({ to: u.rows[0].email, template: 'certificate', essential: true, dedupeKey: 'cert-reissue:' + r.rows[0].certificate_id + ':' + Date.now(), data: { certificateId: r.rows[0].certificate_id, link: `${process.env.APP_BASE_URL}/certificates/${r.rows[0].certificate_id}` } });
+  await email.enqueue({ to: u.rows[0].email, template: 'certificate', essential: true, dedupeKey: 'cert-reissue:' + r.rows[0].certificate_id + ':' + Date.now(), data: { certificateId: r.rows[0].certificate_id, link: certLink(r.rows[0].certificate_id) } });
   res.json({ status: 'success', code: 200, message: 'Reissued' });
 });
 
