@@ -125,7 +125,7 @@ router.post('/blood-banks/register', async (req, res) => {
            official_email, phone, emergency_phone, password_hash, incharge_name, incharge_position, incharge_qualification,
            incharge_registration_number, incharge_mobile, province_id, district_id, municipality_id, ward, street, latitude, longitude,
            open_24_hours, opening_hours, components, storage_capacity, delivery_available, status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,'PENDING') RETURNING id`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,'PENDING') RETURNING id`,
         [userId, d.name, d.operator_type, d.parent_organization || null, d.licence_number, d.issuing_authority || null, d.licence_expiry || null, d.pan || null,
          email, d.phone || null, d.emergency_phone || null, hash, d.incharge_name, d.incharge_position || null, d.incharge_qualification || null,
          d.incharge_registration_number || null, d.incharge_mobile, d.province_id, d.district_id, d.municipality_id, d.ward, d.street || null,
