@@ -136,7 +136,7 @@ router.post('/camps', auth, checkRole(['HOSPITAL', 'NGO', 'ORGANIZATION', 'ADMIN
 router.post('/camps/:id/join', auth, async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    const ev = await pool.query('SELECT event_id, date, title FROM events WHERE event_id = $1', [id]);
+    const ev = await pool.query('SELECT event_id, date, title, organizer, venue, start_time, end_time, contact_phone, GPS FROM events WHERE event_id = $1', [id]);
     if (!ev.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Camp not found' });
     if (new Date(ev.rows[0].date) < new Date()) return res.status(400).json({ status: 'error', code: 400, message: 'Cannot join a past camp' });
     const ins = await pool.query(
@@ -145,9 +145,12 @@ router.post('/camps/:id/join', auth, async (req, res) => {
       [id, req.user.id]
     );
     if (!ins.rows.length) return res.status(409).json({ status: 'error', code: 409, message: 'Already joined' });
-    await pool.query(`INSERT INTO notifications (user_id, type, title, body) VALUES ($1,'CAMP_JOIN','Camp joined',$2)`,
-      [req.user.id, `You joined ${ev.rows[0].title}`]);
-    res.status(201).json({ status: 'success', code: 201, data: { eventId: id, title: ev.rows[0].title, date: iso(ev.rows[0].date) }, message: 'Joined camp' });
+    const eventEmails = require('../services/eventEmails');
+    const u = await pool.query('SELECT user_id, full_name, email FROM users WHERE user_id=$1', [req.user.id]);
+    const qr = 'EVT' + id + '-' + req.user.id;
+    await eventEmails.send('EVENT_CONFIRMED', { ...ev.rows[0], organizer: ev.rows[0].organizer, contact_phone: ev.rows[0].contact_phone, GPS: ev.rows[0].GPS }, u.rows[0], { qr });
+    await eventEmails.scheduleReminders(ev.rows[0], u.rows[0]);
+    res.status(201).json({ status: 'success', code: 201, data: { eventId: id, title: ev.rows[0].title, date: iso(ev.rows[0].date), qr }, message: 'Joined camp' });
   } catch (e) {
     console.error('camp join error:', e.message);
     res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
@@ -160,6 +163,11 @@ router.delete('/camps/:id/join', auth, async (req, res) => {
     const id = parseInt(req.params.id);
     const r = await pool.query('DELETE FROM camp_registrations WHERE event_id = $1 AND user_id = $2 RETURNING registration_id', [id, req.user.id]);
     if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not joined' });
+    const eventEmails = require('../services/eventEmails');
+    const u = await pool.query('SELECT user_id, full_name, email FROM users WHERE user_id=$1', [req.user.id]);
+    const ev = await pool.query('SELECT event_id, date, title, organizer, venue, start_time, end_time, contact_phone, GPS FROM events WHERE event_id=$1', [id]);
+    if (ev.rows[0]) await eventEmails.send('REGISTRATION_CANCELLED', ev.rows[0], u.rows[0]);
+    await eventEmails.cancelReminders(id, req.user.id);
     res.json({ status: 'success', code: 200, data: { eventId: id }, message: 'Left camp' });
   } catch (e) {
     console.error('camp leave error:', e.message);
