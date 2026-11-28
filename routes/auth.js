@@ -431,6 +431,13 @@ router.post(
           });
         }
       }
+      if (role.role_name === 'BUSINESS') {
+        const b = await pool.query('SELECT status FROM businesses WHERE user_id = $1 ORDER BY id DESC LIMIT 1', [user.user_id]);
+        const status = b.rows[0] ? b.rows[0].status : 'PENDING';
+        if (status !== 'APPROVED') {
+          return res.status(403).json({ status: 'error', code: 403, message: 'Business account is pending approval.' });
+        }
+      }
 
       // Generate token
       const token = generateToken(user.user_id, user.role_id, user.org_id, user.token_version || 0);
