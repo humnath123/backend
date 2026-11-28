@@ -47,6 +47,56 @@ router.get('/:id', auth, async (req, res) => {
   res.json({ status: 'success', code: 200, data: c, message: 'Certificate' });
 });
 
+function buildCertPdf(c) {
+  const esc = (s) => String(s == null ? '' : s).replace(/[^\x20-\x7E]/g, ' ').replace(/([\\()])/g, '\\$1');
+  const lines = [
+    'eBlood - Donation Certificate',
+    '',
+    'Certificate No: ' + c.certificate_id,
+    'Donor: ' + c.donor_name,
+    'Blood Group: ' + c.blood_group,
+    'Component: ' + (c.component || 'Whole Blood'),
+    'Units: ' + (c.units || 1),
+    'Donation Date: ' + String(c.donation_date || '').slice(0, 10),
+    'Issued: ' + String(c.issued_date || '').slice(0, 10),
+    'Verification: ' + (c.verification_code || c.qr || ''),
+    '',
+    'Signatures: ' + (c.signatures || 'Surav, Humanth, Prashant'),
+    'Status: ' + (c.revoked ? 'REVOKED' : 'VALID'),
+  ];
+  let stream = 'BT /F1 14 Tf 50 760 Td ';
+  lines.forEach((ln, i) => { if (i > 0) stream += '0 -22 Td '; stream += '(' + esc(ln) + ') Tj '; });
+  stream += 'ET';
+  const objs = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+    '<</Length ' + Buffer.byteLength(stream) + '>>stream\n' + stream + '\nendstream',
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objs.forEach((o, i) => { offsets.push(Buffer.byteLength(pdf)); pdf += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; });
+  const xref = Buffer.byteLength(pdf);
+  pdf += 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n';
+  for (let i = 1; i <= objs.length; i++) pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  pdf += 'trailer<</Size ' + (objs.length + 1) + '/Root 1 0 R>>\nstartxref\n' + xref + '\n%%EOF';
+  return Buffer.from(pdf, 'binary');
+}
+
+router.get('/:id/download', async (req, res) => {
+  try {
+    const r = await pool.query('SELECT * FROM certificates WHERE certificate_id=$1', [req.params.id]);
+    if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
+    const c = r.rows[0];
+    if (c.revoked) return res.status(410).json({ status: 'error', code: 410, message: 'Revoked' });
+    const pdf = buildCertPdf(c);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="' + c.certificate_id + '.pdf"');
+    res.send(pdf);
+  } catch (e) { console.error('cert download error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
+});
+
 router.post('/:id/revoke', auth, checkRole(['ADMIN']), async (req, res) => {
   const r = await pool.query('UPDATE certificates SET revoked=1 WHERE certificate_id=$1 RETURNING certificate_id', [req.params.id]);
   if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
