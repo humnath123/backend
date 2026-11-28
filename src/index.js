@@ -1,5 +1,8 @@
 require('dotenv').config();
 
+process.on('unhandledRejection', (e) => console.error('UnhandledRejection:', (e && e.message) || e));
+process.on('uncaughtException', (e) => console.error('UncaughtException:', (e && e.message) || e));
+
 const express = require('express');
 const Joi = require('joi');
 const { initDatabase, closePool } = require('../Database/pg.js');

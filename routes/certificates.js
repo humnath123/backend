@@ -26,10 +26,12 @@ async function issueCertificate(donationId, donorId) {
 }
 
 router.get('/user/:userId', auth, async (req, res) => {
-  const uid = parseInt(req.params.userId);
-  if (req.user.id !== uid && req.user.roleId !== 1) return res.status(403).json({ status: 'error', code: 403, message: 'Forbidden' });
-  const r = await pool.query('SELECT certificate_id, donor_name, blood_group, donation_date, issued_date, revoked FROM certificates WHERE donor_id=$1 ORDER BY issued_date DESC', [uid]);
-  res.json({ status: 'success', code: 200, data: r.rows, message: 'Certificates' });
+  try {
+    const uid = parseInt(req.params.userId);
+    if (req.user.id !== uid && req.user.roleId !== 1) return res.status(403).json({ status: 'error', code: 403, message: 'Forbidden' });
+    const r = await pool.query('SELECT certificate_id, donor_name, blood_group, donation_date, issued_date, revoked FROM certificates WHERE donor_id=$1 ORDER BY issued_date DESC', [uid]);
+    res.json({ status: 'success', code: 200, data: r.rows, message: 'Certificates' });
+  } catch (e) { console.error('cert user error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
 });
 
 router.post('/generate', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 'ADMIN']), async (req, res) => {
@@ -42,11 +44,13 @@ router.post('/generate', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 'ADMIN']), a
 });
 
 router.get('/:id', auth, async (req, res) => {
-  const r = await pool.query('SELECT * FROM certificates WHERE certificate_id=$1', [req.params.id]);
-  if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
-  const c = r.rows[0];
-  if (c.revoked) return res.status(410).json({ status: 'error', code: 410, message: 'Revoked' });
-  res.json({ status: 'success', code: 200, data: c, message: 'Certificate' });
+  try {
+    const r = await pool.query('SELECT * FROM certificates WHERE certificate_id=$1', [req.params.id]);
+    if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
+    const c = r.rows[0];
+    if (c.revoked) return res.status(410).json({ status: 'error', code: 410, message: 'Revoked' });
+    res.json({ status: 'success', code: 200, data: c, message: 'Certificate' });
+  } catch (e) { console.error('cert get error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
 });
 
 function buildCertPdf(c) {

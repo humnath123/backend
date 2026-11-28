@@ -288,6 +288,8 @@ router.get(
           message: 'User not found'
         });
       }
+      const roleName = (user.role && roleName) || req.user.role || 'CUSTOMER';
+      const org = user.organization || null;
 
       res.json({
         status: 'success',
@@ -297,24 +299,24 @@ router.get(
           fullName: user.full_name,
           email: user.email,
           mobile: user.mobile,
-          role: user.role.role_name,
+          role: roleName,
           bloodGroup: user.blood_group,
           isEmailVerified: user.is_email_verified,
-          verificationStatus: user.organization?.verification_status,
+          verificationStatus: (org && org.verification_status),
           // Role-specific data
-          ...(user.role.role_name === 'CUSTOMER' && {
+          ...(roleName === 'CUSTOMER' && {
             province: user.province,
             district: user.district,
             municipality: user.municipality,
             ward: user.ward
           }),
-          ...(user.role.role_name === 'HOSPITAL' && {
-            organizationName: user.organization?.name,
-            verificationStatus: user.organization?.verification_status
+          ...(roleName === 'HOSPITAL' && {
+            organizationName: (org && org.name),
+            verificationStatus: (org && org.verification_status)
           }),
-          ...(user.role.role_name === 'NGO' && {
-            verificationStatus: user.organization?.verification_status,
-            limitedFeatures: user.organization?.verification_status === 'UNVERIFIED'
+          ...(roleName === 'NGO' && {
+            verificationStatus: (org && org.verification_status),
+            limitedFeatures: (org && org.verification_status === 'UNVERIFIED')
           })
         },
         message: 'Profile retrieved successfully'
