@@ -3,13 +3,20 @@ const bcrypt = require('bcryptjs');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
-const pool = new Pool({
-  host: process.env.DB_HOST || 'localhost',
-  port: parseInt(process.env.DB_PORT) || 5432,
-  database: process.env.DB_NAME || 'eblood',
-  user: process.env.DB_USER || 'postgres',
-  password: process.env.DB_PASSWORD || '',
-});
+const pool = new Pool(
+  process.env.DATABASE_URL
+    ? {
+        connectionString: process.env.DATABASE_URL,
+        ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+      }
+    : {
+        host: process.env.DB_HOST || 'localhost',
+        port: parseInt(process.env.DB_PORT) || 5432,
+        database: process.env.DB_NAME || 'eblood',
+        user: process.env.DB_USER || 'postgres',
+        password: process.env.DB_PASSWORD || '',
+      }
+);
 
 async function seedAdmin() {
   let client;
@@ -64,7 +71,7 @@ async function seedAdmin() {
         $1, $2, NULL, $3, $4, $5,
         $6, NULL, NULL, $7, NULL, NULL,
         NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-        $8, $9, 1, NULL, SYSDATE, SYSDATE
+        $8, $9, 1, NULL, NOW(), NOW()
       )`,
       [
         userId,
