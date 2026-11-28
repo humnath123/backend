@@ -266,6 +266,7 @@ router.post('/blood-banks/:id/stock', auth, async (req, res) => {
       `INSERT INTO blood_bank_stock (blood_bank_id, blood_group, component, units, collection_date, expiry_date)
        VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, units`,
       [id, b.blood_group, b.component, b.units, b.collection_date || new Date().toISOString().slice(0, 10), b.expiry_date || null]);
+    require('../services/availability').dispatchAlerts(id, b.blood_group, b.component).catch((e) => console.error('alerts error:', e.message));
     res.status(201).json({ status: 'success', code: 201, data: r.rows[0], message: 'Stock added' });
   } catch (e) { console.error('stock add error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
 });
