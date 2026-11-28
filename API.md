@@ -1,0 +1,85 @@
+# eBlood Backend API
+
+Base URL (Render): `https://backend-9x7p.onrender.com`
+All protected routes require `Authorization: Bearer <token>`.
+Responses use `{ status, code, data, message }`. Dates are ISO 8601 (UTC). Nepal local time is UTC+05:45.
+Customer identity always comes from the JWT, never from a client-sent user id.
+
+## Auth
+| Method | Path | Body | Notes |
+|---|---|---|---|
+| POST | `/api/auth/register-customer` | fullName, email, password, phone, dateOfBirth, gender, bloodGroup, district, address | 201 |
+| POST | `/api/auth/register-hospital` | see below | 201, status PENDING |
+| POST | `/api/auth/login` | email, password | returns data.token, data.user |
+| POST | `/api/auth/password-reset-request` | email | |
+
+### Hospital registration body
+name, type (Government|Private|Community|Teaching), licence_number, issuing_authority, licence_expiry (AD), pan (9 digits), official_email, phone, emergency_phone, website, password, contact_person_name, contact_person_position, contact_person_mobile, province_id, district_id, municipality_id, ward, street, latitude, longitude, has_blood_bank, open_24_hours, ambulance_available, documents:[{docType:'licence'|'pan', fileName, dataBase64}].
+Errors: 400 with `fieldErrors`. New hospitals are PENDING and cannot log in (403) until approved.
+
+## Locations (Nepal)
+| GET | `/api/locations/provinces` | 7 provinces |
+| GET | `/api/locations/provinces/:id/districts` | 77 districts total |
+| GET | `/api/locations/districts/:id/municipalities` | includes ward_count (753 total, 6743 wards) |
+
+Source: sagautam5/local-states-nepal (verified 7/77/753/6743).
+
+## Customer
+| GET | `/api/customer/me` | profile + totalDonations, lastDonationDate, nextEligibleDate |
+| PATCH | `/api/customer/availability` | { available: bool } |
+| GET | `/api/camps` | camps with isJoined |
+| POST | `/api/camps` | HOSPITAL/NGO/ADMIN (NGO must be VERIFIED) |
+| POST | `/api/camps/:id/join` | 409 dup, 400 past |
+| DELETE | `/api/camps/:id/join` | |
+| GET | `/api/donations` | history |
+| POST | `/api/donations` | schedule/offer |
+| GET | `/api/rewards` | earned/claimed flags |
+| POST | `/api/rewards/:id/claim` | 403 not earned, 409 claimed |
+| GET | `/api/notifications` | |
+| PUT | `/api/notifications/:id/read` | |
+
+## Blood requests
+| POST | `/api/blood-requests` | create |
+| GET | `/api/blood-requests` | list |
+| GET | `/api/blood-requests/:id` | |
+| PUT | `/api/blood-requests/:id/accept` | |
+| PUT | `/api/blood-requests/:id/reject` | { reason } |
+| PUT | `/api/blood-requests/:id/cancel` | |
+| GET | `/api/blood-requests/user/my-requests` | |
+
+## NGO
+| POST | `/api/ngos/register` | UNVERIFIED, can login, cannot publish until VERIFIED |
+| POST | `/api/ngos/:id/resubmit` | rejected only |
+| GET | `/api/ngos/admin/pending` | ADMIN |
+| GET | `/api/ngos/admin/:id` | ADMIN, with documents |
+| GET | `/api/ngos/admin/:id/documents/:docId` | ADMIN only |
+| PUT | `/api/ngos/admin/:id/verify` | ADMIN |
+| PUT | `/api/ngos/admin/:id/reject` | ADMIN, { reason } |
+
+NGO body: name, dao_registration_number, registration_district_id, registration_date, registration_calendar (AD|BS), last_renewal_date, pan, swc_affiliation_number, official_email, phone, website, description, contact_person_name, contact_person_position, contact_person_mobile, province_id, district_id, municipality_id, ward, street, organizes_camps, provides_transport, volunteers, vehicles, working_districts, documents[].
+
+## Blood Bank
+| POST | `/api/blood-banks/register` | PENDING, cannot login until APPROVED |
+| POST | `/api/blood-banks/:id/resubmit` | rejected/suspended |
+| GET | `/api/blood-banks/admin/pending` | ADMIN |
+| GET | `/api/blood-banks/admin/:id` | ADMIN |
+| GET | `/api/blood-banks/admin/:id/documents/:docId` | ADMIN only |
+| PUT | `/api/blood-banks/admin/:id/approve` | ADMIN |
+| PUT | `/api/blood-banks/admin/:id/reject` | ADMIN, { reason } |
+| PUT | `/api/blood-banks/admin/:id/suspend` | ADMIN |
+
+Blood bank body: name, operator_type (Government|Hospital-based|Red Cross|Private|Community), parent_organization, licence_number, issuing_authority, licence_expiry, pan, official_email, phone, emergency_phone, password, incharge_name, incharge_position, incharge_qualification, incharge_registration_number, incharge_mobile, province_id, district_id, municipality_id, ward, street, latitude, longitude, open_24_hours, opening_hours, components, storage_capacity, delivery_available, documents[{docType:'licence'|'pan_or_authorization'}].
+
+## Stock (approved blood bank owner/admin)
+| GET | `/api/blood-banks/:id/stock` | excludes expired, shows available = units - reserved |
+| POST | `/api/blood-banks/:id/stock` | { blood_group, component, units, collection_date, expiry_date } starts empty |
+| POST | `/api/blood-banks/:id/reserve` | { blood_group, component, units } transaction, 409 if insufficient, no double booking |
+
+## AI
+| POST | `/api/ai/chat` | { question, language? } or { messages, language? } -> data.reply + disclaimer |
+| GET | `/api/ai/tip` | home tip card |
+| GET | `/api/ai/suggested-questions` | |
+
+## Migrations (safe, idempotent)
+`node scripts/migrate.js`, `migrate-locations.js`, `seed-locations.js`, `migrate-hospitals.js`, `migrate-ngo-bloodbank.js`.
+Seed locations verifies totals 7/77/753/6743.
