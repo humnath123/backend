@@ -106,6 +106,15 @@ Provider: HTTPS API (Brevo) if `BREVO_API_KEY` set, else SMTP fallback. Queue + 
 | GET | `/api/blood-availability` | ?blood_group=&component=&district_id=&lat=&lon= -> approved banks, real unexpired available units, lastUpdate, distanceKm |
 | POST | `/api/blood-availability/notify` | { blood_group, component, district_id } -> alert; email+notification sent when matching stock is added |
 
+## Maps & transport (section 4)
+Statuses: ASSIGNED, PICKED_UP, ON_THE_WAY, DELIVERED, FAILED. Live location only while active, visible only to involved users (creator, driver, owning blood bank, admin). ETA is an estimate; delay alert fires once when ETA passes.
+| POST | `/api/deliveries` | assign driver + coords + eta -> delivery_code |
+| GET | `/api/deliveries/:id` | involved only |
+| PUT | `/api/deliveries/:id/status` | { status } |
+| POST | `/api/deliveries/:id/location` | { lat, lng } active only |
+| GET | `/api/deliveries/:id/location` | latest live point or null |
+| POST | `/api/deliveries/:id/temperature` | { value } appends log |
+
 ## Migrations (safe, idempotent)
 `node scripts/migrate.js`, `migrate-locations.js`, `seed-locations.js`, `migrate-hospitals.js`, `migrate-ngo-bloodbank.js`, `migrate-auth-org.js`.
 Seed locations verifies totals 7/77/753/6743.
