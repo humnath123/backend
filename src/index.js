@@ -1,0 +1,156 @@
+require('dotenv').config();
+
+const express = require('express');
+const Joi = require('joi');
+const { initDatabase, closePool } = require('../Database/pg.js');
+
+// Environment validation
+const validateResult = require('../Middleware/validateEnv').validate(process.env);
+if (validateResult !== true) {
+  console.error('Invalid environment variables', validateResult);
+  process.exit(1);
+}
+
+const env = validateResult;
+
+// Oracle connection string format validated in validateEnv middleware
+// No duplicate check needed here
+
+const helmet = require('helmet');
+const cors = require('cors');
+const rateLimit = require('express-rate-limit');
+const swaggerUi = require('swagger-ui-express');
+const swaggerDocument = require('../swagger.json');
+
+const { healthCheck: healthCheckHandler } = require('../Middleware/healthCheck');
+const authRouter = require('../routes/auth');
+const hospitalRouter = require('../routes/hospitals');
+const adminRouter = require('../routes/admin');
+const bloodRequestRouter = require('../routes/blood-requests');
+const donorMatchRouter = require('../routes/donor-matching');
+const certificateRouter = require('../routes/certificates');
+const transportationRouter = require('../routes/transportation');
+const eventsRouter = require('../routes/events');
+const inventoryRouter = require('../routes/inventory');
+
+const app = express();
+
+// Security middleware
+app.use(helmet());
+const corsOrigin = (origin, cb) => {
+  // Requests without an Origin header (mobile apps, Postman, curl, health checks) are allowed
+  if (!origin) return cb(null, true);
+  // Allow all localhost origins in development, including any port
+  // Also allow explicit CORS_ORIGINS in production
+  if (process.env.NODE_ENV !== 'production') {
+    // Allow any http://localhost or http://localhost:port
+    if (/^http:\/\/localhost/.test(origin)) return cb(null, true);
+    // Allow any https://localhost or https://localhost:port
+    if (/^https:\/\/localhost/.test(origin)) return cb(null, true);
+  }
+  const allowed = (process.env.CORS_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
+  if (allowed.includes(origin)) return cb(null, true);
+  const err = new Error('Not allowed by CORS');
+  err.status = 403;
+  cb(err);
+};
+app.use(cors({ origin: corsOrigin, credentials: true }));
+// Handle OPTIONS preflight for all routes
+app.options('*', (req, res) => res.sendStatus(204));
+
+// Rate limiting
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 100 // limit each IP to 100 requests per window
+});
+app.use(limiter);
+
+// Body parsing
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true }));
+
+// API routes
+app.use('/api/auth', authRouter);
+app.use('/api/hospitals', hospitalRouter);
+app.use('/api/admin', adminRouter);
+app.use('/api/blood-requests', bloodRequestRouter);
+app.use('/api/donor-matching', donorMatchRouter);
+app.use('/api/certificates', certificateRouter);
+app.use('/api/transportation', transportationRouter);
+app.use('/api/events', eventsRouter);
+app.use('/api/inventory', inventoryRouter);
+
+// Health check route
+app.get('/health', healthCheckHandler);
+
+// API docs
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+
+// 404 handler
+app.use((req, res) => {
+  res.status(404).json({
+    status: 'error',
+    message: 'Not found'
+  });
+});
+
+// Global error handler
+app.use((err, req, res, next) => {
+  console.error('Unhandled error:', err);
+  const status = err.status || 500;
+  res.status(status).json({
+    status: 'error',
+    message: err.message || 'Internal server error'
+  });
+});
+
+const PORT = process.env.PORT || 3000;
+
+let server;
+
+initDatabase()
+  .then(() => {
+    console.log('Database pool initialized successfully');
+    if (process.env.NODE_ENV === 'test') return;
+    server = app.listen(PORT, () => {
+      console.log(`e-Blood backend running on port ${PORT}`);
+      console.log(`Environment: ${process.env.NODE_ENV}`);
+    });
+  })
+  .catch(err => {
+    console.error('Failed to initialize database pool', err);
+    process.exit(1);
+  });
+
+// Graceful shutdown
+const shutdown = async (signal) => {
+  console.log(`Received ${signal}. Shutting down gracefully...`);
+  
+  try {
+    await closePool();
+    console.log('Database pool closed');
+  } catch (err) {
+    console.error('Error closing pool', err);
+  }
+
+  if (!server) {
+    process.exit(0);
+  }
+
+  // Force exit after 10 seconds
+  setTimeout(() => {
+    console.error('Forced exit after timeout');
+    process.exit(1);
+  }, 10000).unref();
+
+  server.close(() => {
+    console.log('HTTP server closed');
+    process.exit(0);
+  });
+
+};
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
+module.exports = app;

@@ -1,0 +1,664 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "e-Blood API",
+    "version": "1.0.0",
+    "description": "Blood donation and management system API for Nepal",
+    "contact": {
+      "name": "e-Blood Team"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:3001",
+      "description": "Development server"
+    }
+  ],
+  "tags": [
+    { "name": "Auth", "description": "Authentication routes" },
+    { "name": "Users", "description": "User management routes" },
+    { "name": "Admin", "description": "Admin dashboard routes" },
+    { "name": "Customers", "description": "Customer routes" },
+    { "name": "Hospitals", "description": "Hospital routes" },
+    { "name": "NGOs", "description": "NGO routes" },
+    { "name": "BloodBanks", "description": "Blood bank routes" }
+  ],
+  "components": {
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["error", "success"] },
+          "code": { "type": "integer" },
+          "message": { "type": "string" }
+        },
+        "required": ["status", "code", "message"]
+      },
+      "SuccessResponse": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["error", "success"] },
+          "code": { "type": "integer" },
+          "data": { "type": "object" },
+          "message": { "type": "string" }
+        },
+        "required": ["status", "code", "data", "message"]
+      },
+      "UserSummary": {
+        "type": "object",
+        "properties": {
+          "userId": { "type": "integer" },
+          "fullName": { "type": "string" },
+          "email": { "type": "string" },
+          "bloodGroup": { "type": "string" },
+          "role": { "type": "string" }
+        }
+      },
+      "OrganizationSummary": {
+        "type": "object",
+        "properties": {
+          "orgId": { "type": "integer" },
+          "orgType": { "type": "string" },
+          "name": { "type": "string" },
+          "verificationStatus": { "type": "string" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/auth/register-customer": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Register a new customer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "full_name": { "type": "string" },
+                  "email": { "type": "string", "format": "email" },
+                  "mobile": { "type": "string" },
+                  "password": { "type": "string", "minLength": 6 },
+                  "date_of_birth": { "type": "string" },
+                  "blood_group": {
+                    "type": "string",
+                    "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+                  },
+                  "province": { "type": "string" },
+                  "district": { "type": "string" },
+                  "municipality": { "type": "string" },
+                  "ward": { "type": "integer" },
+                  "gender": { "type": "string" }
+                },
+                "required": ["full_name", "email", "mobile", "password", "date_of_birth", "blood_group", "province", "district", "municipality", "ward"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Customer registered successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "User login",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": { "type": "string", "format": "email" },
+                  "password": { "type": "string" }
+                },
+                "required": ["email", "password"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Login successful",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/password-reset-request": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Request password reset token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": { "type": "string", "format": "email" }
+                },
+                "required": ["email"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password reset link sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/verify-email": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Verify email with token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": { "type": "string" }
+                },
+                "required": ["token"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Email verified successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/blood-requests": {
+      "post": {
+        "tags": ["BloodRequests"],
+        "summary": "Create a new blood request",
+        "security": [{ "jwtAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "patient_name": { "type": "string" },
+                  "blood_group": {
+                    "type": "string",
+                    "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+                  },
+                  "component": {
+                    "type": "string",
+                    "enum": ["Whole Blood", "PRBC", "Platelets", "FFP"]
+                  },
+                  "units_requested": { "type": "integer", "minimum": 1 },
+                  "hospital_id": { "type": "integer" },
+                  "location_latitude": { "type": "number" },
+                  "location_longitude": { "type": "number" },
+                  "required_date": { "type": "string" },
+                  "priority": {
+                    "type": "string",
+                    "enum": ["NORMAL", "EMERGENCY"]
+                  },
+                  "contact": { "type": "string" },
+                  "notes": { "type": "string" }
+                },
+                "required": ["patient_name", "blood_group", "component", "units_requested", "hospital_id", "required_date", "contact"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Blood request created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": ["BloodRequests"],
+        "summary": "Get blood requests with filters",
+        "security": [{ "jwtAuth": [] }],
+        "parameters": [
+          { "name": "status", "in": "query", "type": "string" },
+          { "name": "blood_group", "in": "query", "type": "string" },
+          { "name": "priority", "in": "query", "type": "string" },
+          { "name": "hospital_id", "in": "query", "type": "integer" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Blood requests retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "requests": {
+                          "type": "array",
+                          "items": { "type": "object" }
+                        },
+                        "total": { "type": "integer" }
+                      }
+                    },
+                    "message": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/blood-requests/{id}": {
+      "parameters": [
+        { "name": "id", "in": "path", "type": "integer" }
+      ],
+      "get": {
+        "tags": ["BloodRequests"],
+        "summary": "Get blood request by ID",
+        "security": [{ "jwtAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Blood request details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["BloodRequests"],
+        "summary": "Accept or reject blood request",
+        "security": [{ "jwtAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "type": "integer" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["APPROVE", "REJECT"]
+                  },
+                  "reason": { "type": "string" }
+                },
+                "required": ["status"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Request status updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/blood-requests/{id}/cancel": {
+      "parameters": [
+        { "name": "id", "in": "path", "type": "integer" }
+      ],
+      "put": {
+        "tags": ["BloodRequests"],
+        "summary": "Cancel a blood request",
+        "security": [{ "jwtAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Request cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/blood-requests/user/my-requests": {
+      "get": {
+        "tags": ["BloodRequests"],
+        "summary": "Get current user's requests",
+        "security": [{ "jwtAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "User requests retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/donor-matching/invite": {
+      "post": {
+        "tags": ["DonorMatching"],
+        "summary": "Send donor invitation",
+        "security": [{ "jwtAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": { "type": "integer" },
+                  "user_id": { "type": "integer" },
+                  "component": {
+                    "type": "string",
+                    "enum": ["Whole Blood", "PRBC", "Platelets", "FFP"]
+                  },
+                  "units": { "type": "integer", "minimum": 1 },
+                  "hospital": { "type": "string" },
+                  "location": { "type": "string" },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["NORMAL", "EMERGENCY"]
+                  },
+                  "response_deadline": { "type": "string" }
+                },
+                "required": ["request_id", "user_id", "component", "units", "hospital", "location", "urgency", "response_deadline"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Donor invitation sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/donor-matching/nearby": {
+      "get": {
+        "tags": ["DonorMatching"],
+        "summary": "Find nearby donors",
+        "security": [{ "jwtAuth": [] }],
+        "parameters": [
+          { "name": "group", "in": "query", "type": "string" },
+          { "name": "component", "in": "query", "type": "string" },
+          { "name": "max_distance_km", "in": "query", "type": "number" },
+          { "name": "latitude", "in": "query", "type": "number" },
+          { "name": "longitude", "in": "query", "type": "number" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nearby donors found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/organizations": {
+      "get": {
+        "tags": ["Admin"],
+        "summary": "Get all organizations",
+        "security": [{ "jwtAuth": [], "checkRole": "ADMIN" }],
+        "responses": {
+          "200": {
+            "description": "Organizations retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["Admin"],
+        "summary": "Approve or reject organization",
+        "security": [{ "jwtAuth": [], "checkRole": "ADMIN" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["APPROVE", "REJECT"]
+                  },
+                  "reason": { "type": "string" }
+                },
+                "required": ["action"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Organization verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/organizations/{id}/status": {
+      "parameters": [
+        { "name": "id", "in": "path", "type": "integer" }
+      ],
+      "put": {
+        "tags": ["Admin"],
+        "summary": "Suspend or reactivate organization",
+        "security": [{ "jwtAuth": [], "checkRole": "ADMIN" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["ACTIVE", "SUSPENDED"]
+                  },
+                  "reason": { "type": "string" }
+                },
+                "required": ["status"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Organization status updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/stats": {
+      "get": {
+        "tags": ["Admin"],
+        "summary": "Get admin statistics",
+        "security": [{ "jwtAuth": [], "checkRole": "ADMIN" }],
+        "responses": {
+          "200": {
+            "description": "Statistics retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/users": {
+      "get": {
+        "tags": ["Admin"],
+        "summary": "Get all users",
+        "security": [{ "jwtAuth": [], "checkRole": "ADMIN" }],
+        "responses": {
+          "200": {
+            "description": "Users retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/users/{id}/role": {
+      "parameters": [
+        { "name": "id", "in": "path", "type": "integer" }
+      ],
+      "put": {
+        "tags": ["Admin"],
+        "summary": "Update user role",
+        "security": [{ "jwtAuth": [], "checkRole": "ADMIN" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": ["1", "2", "3", "4", "5"]
+                  }
+                },
+                "required": ["role"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "User role updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/audit-logs": {
+      "get": {
+        "tags": ["Admin"],
+        "summary": "Get audit logs",
+        "security": [{ "jwtAuth": [], "checkRole": "ADMIN" }],
+        "responses": {
+          "200": {
+            "description": "Audit logs retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
