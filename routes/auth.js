@@ -9,6 +9,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const { auth, checkRole } = require('../Middleware/auth');
+const pool = require('../Database/pg.js').getPool();
 
 // Configure nodemailer transport
 const transporter = nodemailer.createTransport({
@@ -125,105 +126,27 @@ router.post(
 );
 
 // @route   POST /api/auth/register-hospital
-// @desc    Register a new hospital (pending approval)
+// @desc    Register a new hospital (PENDING, cannot login until approved)
 // @access  Public
-router.post(
-  '/register-hospital',
-  [
-    body('name').notEmpty().withMessage('Hospital name required'),
-    body('type').isIn(['Government', 'Private', 'Teaching', 'Community']).withMessage('Valid hospital type required'),
-    body('registration_number').notEmpty().withMessage('Registration number required'),
-    body('pan_vat').optional(),
-    body('official_email').isEmail().withMessage('Valid official email required'),
-    body('phone').notEmpty().withMessage('Phone required'),
-    body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
-    body('address').notEmpty().withMessage('Address required'),
-    body('gps').optional(),
-    body('operating_hours').notEmpty().withMessage('Operating hours required'),
-    body('operating_licence').notEmpty().withMessage('Operating licence required'),
-    body('registration_certificate').notEmpty().withMessage('Registration certificate required'),
-    body('pan_certificate').optional(),
-    body('authorized_representative_name').notEmpty().withMessage('Authorized representative name required'),
-    body('identity_document').notEmpty().withMessage('Identity document required'),
-    body('authorization_letter').notEmpty().withMessage('Authorization letter required'),
-    body('blood_bank_available').isBoolean().withMessage('Blood bank available flag required'),
-    body('auth_document_if_yes').optional(),
-  ],
-  handleValidationErrors,
-  async (req, res) => {
-    try {
-      const {
-        name, type, registration_number, pan_vat,
-        official_email, phone, password, address, gps,
-        operating_hours, operating_licence, registration_certificate,
-        pan_certificate, authorized_representative_name, identity_document,
-        authorization_letter, blood_bank_available, auth_document_if_yes
-      } = req.body;
-
-      // Hash password
-      const saltRounds = 10;
-      const passwordHash = await bcrypt.hash(password, saltRounds);
-
-      const existingOrgByRegistration = await Organization.findByRegistrationNumber(registration_number);
-      const existingOrgByEmail = await Organization.findByEmail(official_email);
-      const existingUser = await User.findByEmail(official_email);
-      if (existingOrgByRegistration || existingOrgByEmail || existingUser) {
-        return res.status(409).json({
-          status: 'error',
-          code: 409,
-          message: 'Organization email or registration number already registered'
-        });
-      }
-
-      // Look up HOSPITAL role by name
-      const hospitalRole = await Role.findByName('HOSPITAL');
-      if (!hospitalRole) {
-        return res.status(500).json({
-          status: 'error',
-          code: 500,
-          message: 'Database error: HOSPITAL role not found'
-        });
-      }
-
-      await createOrganizationAccount({
-        org_type: 'HOSPITAL',
-        registration_number,
-        name,
-        email: official_email,
-        phone,
-        password_hash: passwordHash,
-        address,
-        GPS: gps,
-        admin_remarks: 'Hospital registration submitted. Awaiting admin approval.'
-      }, {
-        full_name: authorized_representative_name,
-        email: official_email,
-        mobile: phone,
-        password_hash: passwordHash,
-        role_id: hospitalRole.role_id,
-        role_name: hospitalRole.role_name,
-        is_email_verified: 0
-      });
-
-      res.status(201).json({
-        status: 'success',
-        code: 201,
-        data: {
-          message: 'Hospital registration submitted successfully. Please wait for admin approval.'
-        },
-        message: 'Hospital registration submitted successfully. Please wait for admin approval.'
-      });
-
-    } catch (err) {
-      console.error('Hospital registration error:', err);
-      res.status(500).json({
-        status: 'error',
-        code: 500,
-        message: 'Server error during hospital registration'
-      });
+const hospitalService = require('../services/hospitalRegistration');
+router.post('/register-hospital', async (req, res) => {
+  try {
+    const { documents, ...data } = req.body || {};
+    const result = await hospitalService.register(data, documents);
+    if (result.errors) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Validation failed', fieldErrors: result.errors });
     }
+    res.status(201).json({
+      status: 'success',
+      code: 201,
+      data: { hospitalId: result.hospitalId, status: result.status },
+      message: 'Hospital registration submitted. Status PENDING. Cannot login until approved.',
+    });
+  } catch (err) {
+    console.error('Hospital registration error:', err);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error during hospital registration' });
   }
-);
+});
 
 // @route   POST /api/auth/register-blood-bank
 // @desc    Register a new blood bank (pending approval)
@@ -485,8 +408,29 @@ router.post(
       }
 
       // Check if organization is pending/rejected/suspended
-      // Organizations status is checked separately; for now allow login
-      // The full check happens when accessing dashboard endpoints
+      // Hospitals must be APPROVED before they can log in.
+      if (role.role_name === 'HOSPITAL') {
+        const h = await pool.query('SELECT status FROM hospitals WHERE user_id = $1 ORDER BY id DESC LIMIT 1', [user.user_id]);
+        const status = h.rows[0] ? h.rows[0].status : 'PENDING';
+        if (status !== 'APPROVED') {
+          return res.status(403).json({
+            status: 'error',
+            code: 403,
+            message: status === 'REJECTED' ? 'Hospital registration rejected. Please resubmit.' : 'Hospital account is pending approval.',
+          });
+        }
+      }
+      if (role.role_name === 'BLOOD_BANK') {
+        const b = await pool.query('SELECT status FROM blood_banks WHERE user_id = $1 ORDER BY id DESC LIMIT 1', [user.user_id]);
+        const status = b.rows[0] ? b.rows[0].status : 'PENDING';
+        if (status !== 'APPROVED') {
+          return res.status(403).json({
+            status: 'error',
+            code: 403,
+            message: 'Blood bank account is not approved. Only approved blood banks can log in.',
+          });
+        }
+      }
 
       // Generate token
       const token = generateToken(user.user_id, user.role_id, user.org_id);

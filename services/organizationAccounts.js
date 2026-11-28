@@ -2,13 +2,7 @@ const { Pool } = require('pg');
 const Organization = require('../Models/organizations');
 const User = require('../Models/users');
 
-const pool = new Pool({
-  host: process.env.DB_HOST || 'localhost',
-  port: parseInt(process.env.DB_PORT) || 5432,
-  database: process.env.DB_NAME || 'eblood',
-  user: process.env.DB_USER || 'postgres',
-  password: process.env.DB_PASSWORD || '',
-});
+const pool = require('../Database/pg.js').getPool();
 
 async function createOrganizationAccount(organizationData, userData) {
   let client;

@@ -33,6 +33,9 @@ const transportationRouter = require('../routes/transportation');
 const eventsRouter = require('../routes/events');
 const inventoryRouter = require('../routes/inventory');
 const aiRouter = require('../routes/ai');
+const customerRouter = require('../routes/customer');
+const hospitalAdminRouter = require('../routes/hospital-admin');
+const orgsRouter = require('../routes/orgs');
 
 const app = express();
 
@@ -84,6 +87,9 @@ app.use('/api/transportation', transportationRouter);
 app.use('/api/events', eventsRouter);
 app.use('/api/inventory', inventoryRouter);
 app.use('/api/ai', aiRouter);
+app.use('/api', customerRouter);
+app.use('/api/hospitals', hospitalAdminRouter);
+app.use('/api', orgsRouter);
 
 // Root route
 app.get('/', (req, res) => {
