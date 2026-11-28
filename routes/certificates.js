@@ -23,14 +23,14 @@ async function issueCertificate(donationId, donorId) {
   return r.rows[0].certificate_id;
 }
 
-router.get('/certificates/user/:userId', auth, async (req, res) => {
+router.get('/user/:userId', auth, async (req, res) => {
   const uid = parseInt(req.params.userId);
   if (req.user.id !== uid && req.user.roleId !== 1) return res.status(403).json({ status: 'error', code: 403, message: 'Forbidden' });
   const r = await pool.query('SELECT certificate_id, donor_name, blood_group, donation_date, issued_date, revoked FROM certificates WHERE donor_id=$1 ORDER BY issued_date DESC', [uid]);
   res.json({ status: 'success', code: 200, data: r.rows, message: 'Certificates' });
 });
 
-router.post('/certificates/generate', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 'ADMIN']), async (req, res) => {
+router.post('/generate', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 'ADMIN']), async (req, res) => {
   try {
     const { donationId, donorId } = req.body || {};
     const id = await issueCertificate(parseInt(donationId), parseInt(donorId));
@@ -39,7 +39,7 @@ router.post('/certificates/generate', auth, checkRole(['HOSPITAL', 'BLOOD_BANK',
   } catch (e) { console.error('cert gen error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
 });
 
-router.get('/certificates/:id', auth, async (req, res) => {
+router.get('/:id', auth, async (req, res) => {
   const r = await pool.query('SELECT * FROM certificates WHERE certificate_id=$1', [req.params.id]);
   if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
   const c = r.rows[0];
@@ -47,13 +47,13 @@ router.get('/certificates/:id', auth, async (req, res) => {
   res.json({ status: 'success', code: 200, data: c, message: 'Certificate' });
 });
 
-router.post('/certificates/:id/revoke', auth, checkRole(['ADMIN']), async (req, res) => {
+router.post('/:id/revoke', auth, checkRole(['ADMIN']), async (req, res) => {
   const r = await pool.query('UPDATE certificates SET revoked=1 WHERE certificate_id=$1 RETURNING certificate_id', [req.params.id]);
   if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
   res.json({ status: 'success', code: 200, data: { certificateId: r.rows[0].certificate_id, revoked: true }, message: 'Revoked' });
 });
 
-router.post('/certificates/:id/reissue', auth, checkRole(['ADMIN', 'HOSPITAL', 'BLOOD_BANK']), async (req, res) => {
+router.post('/:id/reissue', auth, checkRole(['ADMIN', 'HOSPITAL', 'BLOOD_BANK']), async (req, res) => {
   const r = await pool.query('SELECT donor_id, donor_name, certificate_id FROM certificates WHERE certificate_id=$1 AND revoked=0', [req.params.id]);
   if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found or revoked' });
   const u = await pool.query('SELECT email FROM users WHERE user_id=$1', [r.rows[0].donor_id]);
