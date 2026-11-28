@@ -115,6 +115,19 @@ Statuses: ASSIGNED, PICKED_UP, ON_THE_WAY, DELIVERED, FAILED. Live location only
 | GET | `/api/deliveries/:id/location` | latest live point or null |
 | POST | `/api/deliveries/:id/temperature` | { value } appends log |
 
+## Business promo codes (section 5)
+Role BUSINESS (7). Businesses are admin-approved; only approved businesses can log in and submit offers.
+| POST | `/api/businesses/register` | PENDING, login blocked until approved |
+| GET | `/api/businesses/admin/pending` | ADMIN |
+| PUT | `/api/businesses/admin/:id/approve` \| `/reject` | ADMIN, reject needs { reason } |
+| POST | `/api/offers` | BUSINESS, offer for admin approval |
+| GET | `/api/offers/mine` | BUSINESS |
+| PUT | `/api/offers/:id/approve` \| `/reject` | ADMIN |
+| GET | `/api/promo-codes/mine` | donor's codes |
+| POST | `/api/promo-codes/:code/redeem` | BUSINESS, once only (409 reuse) |
+| GET | `/api/offers/:id/redemptions` | BUSINESS, counts only (no donor data) |
+| POST | `/api/donations/:id/confirm` | HOSPITAL/BLOOD_BANK/ADMIN, completes donation + issues a unique code |
+
 ## Migrations (safe, idempotent)
 `node scripts/migrate.js`, `migrate-locations.js`, `seed-locations.js`, `migrate-hospitals.js`, `migrate-ngo-bloodbank.js`, `migrate-auth-org.js`.
 Seed locations verifies totals 7/77/753/6743.
