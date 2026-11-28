@@ -80,6 +80,22 @@ Blood bank body: name, operator_type (Government|Hospital-based|Red Cross|Privat
 | GET | `/api/ai/tip` | home tip card |
 | GET | `/api/ai/suggested-questions` | |
 
+## Forgot Password (all account types)
+| POST | `/api/auth/forgot-password` | { email } -> generic response, 6-digit code (crypto.randomInt), 10 min, one-time, 5 attempts, 60s resend, per-email+IP limit |
+| POST | `/api/auth/verify-reset-code` | { email, code } -> data.resetToken (10 min, one-time) |
+| POST | `/api/auth/reset-password` | { resetToken, newPassword } -> bcrypt, token_version++ invalidates old sessions, confirmation email |
+
+## Organization (role ORGANIZATION)
+| POST | `/api/organizations/register` | UNVERIFIED, can login, cannot publish until VERIFIED |
+| POST | `/api/organizations/:id/resubmit` | rejected only |
+| GET | `/api/organizations/admin/pending` | ADMIN |
+| GET | `/api/organizations/admin/:id` | ADMIN, with documents |
+| GET | `/api/organizations/admin/:id/documents/:docId` | ADMIN only |
+| PUT | `/api/organizations/admin/:id/verify` | ADMIN, requires a document |
+| PUT | `/api/organizations/admin/:id/reject` | ADMIN, { reason } |
+
+Organization body: name, type (College|School|Company|Youth Club|Community Group|Other), registration_number, issuing_office, pan, description, official_email, phone, website, contact_person_name, contact_person_position, contact_person_mobile, province_id, district_id, municipality_id, ward, street, documents[{docType:'registration_certificate'}].
+
 ## Migrations (safe, idempotent)
-`node scripts/migrate.js`, `migrate-locations.js`, `seed-locations.js`, `migrate-hospitals.js`, `migrate-ngo-bloodbank.js`.
+`node scripts/migrate.js`, `migrate-locations.js`, `seed-locations.js`, `migrate-hospitals.js`, `migrate-ngo-bloodbank.js`, `migrate-auth-org.js`.
 Seed locations verifies totals 7/77/753/6743.
