@@ -29,7 +29,7 @@ router.post('/businesses/register', async (req, res) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const u = await client.query(`INSERT INTO users (username, full_name, email, password_hash, role, role_id, created_at, updated_at) VALUES ($1,$2,$3,$4,'BUSINESS',7,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING user_id`, ['biz' + Date.now(), b.name, email, hash]);
+      const u = await client.query(`INSERT INTO users (username, full_name, email, mobile, password_hash, role, role_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,'BUSINESS',7,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING user_id`, ['biz' + Date.now(), b.name, email, b.phone || '0000000000', hash]);
       const o = await client.query(`INSERT INTO businesses (user_id, name, official_email, status) VALUES ($1,$2,$3,'PENDING') RETURNING id`, [u.rows[0].user_id, b.name, email]);
       await client.query('COMMIT');
       res.status(201).json({ status: 'success', code: 201, data: { businessId: o.rows[0].id, status: 'PENDING' }, message: 'Business registered. Awaiting admin approval.' });
