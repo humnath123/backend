@@ -283,7 +283,7 @@ router.put('/notifications/:id/read', auth, async (req, res) => {
 router.post('/donations/:id/confirm', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 'ADMIN']), async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    const r = await pool.query(`UPDATE donation_records SET status='COMPLETED', verified_by=$1, verified_at=CURRENT_TIMESTAMP WHERE id=$2 AND status <> 'COMPLETED' RETURNING donor_user_id`, [req.user.id, id]);
+    const r = await pool.query(`UPDATE donation_records SET status='COMPLETED', verified_by=$1, verified_at=CURRENT_TIMESTAMP WHERE donation_id=$2 AND status <> 'COMPLETED' RETURNING donor_user_id`, [req.user.id, id]);
     if (!r.rows.length) return res.status(409).json({ status: 'error', code: 409, message: 'Not confirmable' });
     const code = await require('./business').issueDonorCode(r.rows[0].donor_user_id);
     res.json({ status: 'success', code: 200, data: { donationId: id, status: 'COMPLETED', promoCode: code ? code.code : null }, message: 'Donation confirmed' });
