@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eBlood Admin</title>
+<style>
+  body{font-family:Inter,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f5f7;margin:0;color:#111827}
+  .card{max-width:960px;margin:32px auto;background:#fff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+  .banner{background:#8B1525;border-bottom:2px solid #C5A059;color:#fff;padding:16px 24px;font-size:20px;font-weight:700}
+  .body{padding:24px}
+  input,button{padding:10px 14px;border-radius:8px;border:1px solid #d1d5db;font-size:14px}
+  button{background:#8B1525;color:#fff;border:none;font-weight:700;cursor:pointer}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:16px 0}
+  .stat{background:#FDFBF7;border:1px solid #E5DEC9;border-radius:8px;padding:14px}
+  .stat b{display:block;font-size:22px;color:#8B1525}
+  table{width:100%;border-collapse:collapse;margin-top:16px;font-size:14px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #f1f5f9}
+  th{color:#6b7280;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+  .err{color:#b91c1c;margin-top:10px}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="banner">eBlood — Admin Panel</div>
+  <div class="body">
+    <div id="login">
+      <input id="email" placeholder="Admin email" style="width:260px">
+      <input id="password" type="password" placeholder="Password" style="width:200px">
+      <button onclick="login()">Login</button>
+      <div id="loginErr" class="err"></div>
+    </div>
+    <div id="dash" style="display:none">
+      <button onclick="logout()">Logout</button>
+      <div id="stats" class="grid"></div>
+      <h3>Users</h3>
+      <table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody id="users"></tbody></table>
+      <div id="err" class="err"></div>
+    </div>
+  </div>
+</div>
+<script>
+  const B = location.origin;
+  function token(){ return localStorage.getItem('eblood_token') || ''; }
+  function setToken(t){ localStorage.setItem('eblood_token', t); }
+  async function api(path, opts={}){
+    const r = await fetch(B+path, Object.assign({headers:{'Content-Type':'application/json',Authorization:'Bearer '+token()}}, opts));
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.message||('HTTP '+r.status));
+    return j;
+  }
+  async function login(){
+    try{
+      const r = await fetch(B+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:document.getElementById('email').value,password:document.getElementById('password').value})});
+      const j = await r.json();
+      if(!r.ok || !j.data) throw new Error(j.message||'Login failed');
+      setToken(j.data.token); showDash();
+    }catch(e){ document.getElementById('loginErr').textContent=e.message; }
+  }
+  function logout(){ localStorage.removeItem('eblood_token'); location.reload(); }
+  async function showDash(){
+    document.getElementById('login').style.display='none';
+    document.getElementById('dash').style.display='block';
+    try{
+      const s = await api('/api/admin/stats');
+      const d = s.data||s;
+      document.getElementById('stats').innerHTML = Object.entries(d).map(([k,v])=>'<div class="stat"><b>'+v+'</b>'+k+'</div>').join('');
+    }catch(e){ document.getElementById('err').textContent='Stats: '+e.message; }
+    try{
+      const u = await api('/api/admin/users');
+      const rows = (u.data||u)||[];
+      document.getElementById('users').innerHTML = rows.map(x=>'<tr><td>'+(x.user_id??x.id)+'</td><td>'+(x.full_name||'')+'</td><td>'+(x.email||'')+'</td><td>'+(x.role_name||x.role||'')+'</td></tr>').join('');
+    }catch(e){ document.getElementById('err').textContent='Users: '+e.message; }
+  }
+  if(token()) showDash();
+</script>
+</body>
+</html>

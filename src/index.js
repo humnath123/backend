@@ -123,6 +123,9 @@ app.get('/health', healthCheckHandler);
 // API docs
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
+// Admin panel
+app.get('/admin', (req, res) => res.sendFile(require('path').join(__dirname, '..', 'public', 'admin.html')));
+
 // 404 handler
 app.use((req, res) => {
   res.status(404).json({
