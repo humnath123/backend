@@ -47,6 +47,13 @@ function logoDataUri() {
   } catch { return ''; }
 }
 
+function logoDataUri() {
+  try {
+    const b = require('fs').readFileSync(require('path').join(__dirname, '..', 'assets', 'eblood-logo.png'));
+    return 'data:image/png;base64,' + b.toString('base64');
+  } catch { return ''; }
+}
+
 async function sendNow(to, subject, html, text, attachments) {
   if (process.env.BREVO_API_KEY) {
     const inlineHtml = html.replace(/cid:eblood-logo/g, logoDataUri());
