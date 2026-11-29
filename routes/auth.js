@@ -10,6 +10,7 @@ const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const { auth, checkRole } = require('../Middleware/auth');
 const pool = require('../Database/pg.js').getPool();
+const { getFirebaseDb, isFirebaseReady, getAuth: getFirebaseAuth } = require('../src/firebase');
 
 const transporter = require('../Utils/transporter');
 
@@ -576,5 +577,148 @@ router.post(
     }
   }
 );
+
+// @route   POST /api/auth/google-login
+// @desc    Login with Google via Firebase ID token
+// @access  Public
+router.post('/google-login', async (req, res) => {
+  try {
+    const { idToken, role = 'CUSTOMER' } = req.body || {};
+
+    if (!idToken) {
+      return res.status(400).json({
+        status: 'error',
+        code: 400,
+        message: 'Firebase ID token is required'
+      });
+    }
+
+    if (!isFirebaseReady()) {
+      return res.status(503).json({
+        status: 'error',
+        code: 503,
+        message: 'Firebase authentication not configured on server'
+      });
+    }
+
+    // Verify Firebase ID token
+    let decodedToken;
+    try {
+      decodedToken = await getFirebaseAuth().verifyIdToken(idToken);
+    } catch (err) {
+      console.error('Firebase ID token verification failed:', err.message);
+      return res.status(401).json({
+        status: 'error',
+        code: 401,
+        message: 'Invalid Firebase ID token'
+      });
+    }
+
+    const firebaseUid = decodedToken.uid;
+    const email = decodedToken.email;
+    const name = decodedToken.name || decodedToken.email?.split('@')[0] || 'Google User';
+    const emailVerified = decodedToken.email_verified ? 1 : 0;
+
+    if (!email) {
+      return res.status(400).json({
+        status: 'error',
+        code: 400,
+        message: 'Google account email not available'
+      });
+    }
+
+    // Look up role
+    const Role = require('../Models/roles');
+    const userRole = await Role.findByName(role);
+    if (!userRole) {
+      return res.status(500).json({
+        status: 'error',
+        code: 500,
+        message: `Role ${role} not found`
+      });
+    }
+
+    // Check if user exists by email
+    let user = await User.findByEmail(email);
+
+    if (!user) {
+      // Create new user from Google account
+      const newUser = await User.create({
+        full_name: name,
+        email,
+        mobile: null,
+        password_hash: null, // Google user, no password
+        date_of_birth: null,
+        blood_group: null,
+        province: null,
+        district: null,
+        municipality: null,
+        ward: null,
+        gender: null,
+        photo_url: decodedToken.picture || null,
+        GPS: null,
+        role_name: role,
+        role_id: userRole.role_id,
+        is_email_verified: emailVerified,
+        last_login: new Date(),
+        created_at: new Date(),
+        updated_at: new Date(),
+        address: null,
+        last_donation_date: null,
+        available_to_donate: 0
+      });
+      user = newUser;
+    } else {
+      // Update last login
+      await User.updateLastLogin(user.user_id);
+    }
+
+    // Sync to Firebase Realtime Database
+    if (isFirebaseReady()) {
+      try {
+        await getFirebaseDb().ref(`users/${user.user_id}`).set({
+          firebaseUid,
+          email,
+          fullName: name,
+          role,
+          emailVerified: !!emailVerified,
+          lastLogin: new Date().toISOString(),
+          provider: 'google'
+        });
+      } catch (dbErr) {
+        console.error('Firebase RTDB sync error:', dbErr.message);
+        // Non-fatal, continue
+      }
+    }
+
+    // Generate JWT token
+    const token = generateToken(user.user_id, user.role_id, user.org_id, user.token_version || 0);
+
+    res.json({
+      status: 'success',
+      code: 200,
+      data: {
+        token,
+        user: {
+          userId: user.user_id,
+          fullName: user.full_name,
+          email: user.email,
+          role: role,
+          isEmailVerified: !!emailVerified,
+          firebaseUid
+        }
+      },
+      message: 'Google login successful'
+    });
+
+  } catch (err) {
+    console.error('Google login error:', err);
+    res.status(500).json({
+      status: 'error',
+      code: 500,
+      message: 'Server error during Google login'
+    });
+  }
+});
 
 module.exports = router;

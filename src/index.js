@@ -24,6 +24,7 @@ const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const swaggerUi = require('swagger-ui-express');
 const swaggerDocument = require('../swagger.json');
+const { initializeFirebase } = require('./firebase');
 
 const { healthCheck: healthCheckHandler } = require('../Middleware/healthCheck');
 const authRouter = require('../routes/auth');
@@ -52,8 +53,23 @@ const app = express();
 // Trust the first proxy (Render) so express-rate-limit sees the real client IP
 app.set('trust proxy', 1);
 
-// Security middleware
-app.use(helmet());
+// Security middleware - allow inline scripts for admin panel (served from public/admin.html)
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'"],
+      scriptSrcAttr: ["'self'", "'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:'],
+      connectSrc: ["'self'"],
+      fontSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+    },
+  },
+}));
 const corsOrigin = (origin, cb) => {
   // Requests without an Origin header (mobile apps, Postman, curl, health checks) are allowed
   if (!origin) return cb(null, true);
@@ -152,6 +168,7 @@ let server;
 initDatabase()
   .then(() => {
     console.log('Database pool initialized successfully');
+    initializeFirebase();
     emailService.startWorker();
     if (process.env.NODE_ENV === 'test') return;
     server = app.listen(PORT, () => {
