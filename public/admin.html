@@ -42,12 +42,12 @@
     <div><h1>eBlood Admin Panel</h1><p>Connecting Donors. Saving Lives.</p></div>
   </div>
   <div class="body">
-    <div id="login" class="login">
+    <form id="login" class="login" onsubmit="event.preventDefault();login()">
       <div class="field"><label>Admin Email</label><input id="email" placeholder="godavid914@gmail.com"></div>
       <div class="field"><label>Password</label><input id="password" type="password" placeholder="Enter admin password"></div>
-      <button onclick="login()">Login</button>
+      <button type="submit">Login</button>
       <div id="loginErr" class="err"></div>
-    </div>
+    </form>
     <div id="dash" style="display:none">
       <div class="top"><button class="btn-sm" onclick="logout()">Logout</button></div>
       <div id="stats" class="grid"></div>
