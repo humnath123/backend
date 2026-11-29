@@ -125,7 +125,7 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
 // Admin panel
 app.get('/logo.png', (req, res) => res.sendFile(require('path').join(__dirname, '..', 'assets', 'eblood-logo.png')));
-app.get('/admin', (req, res) => res.sendFile(require('path').join(__dirname, '..', 'public', 'admin.html')));
+app.get('/admin', (req, res) => { res.set('Cache-Control', 'no-store'); res.sendFile(require('path').join(__dirname, '..', 'public', 'admin.html')); });
 
 // 404 handler
 app.use((req, res) => {

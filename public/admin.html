@@ -42,7 +42,7 @@
     <div><h1>eBlood Admin Panel</h1><p>Connecting Donors. Saving Lives.</p></div>
   </div>
   <div class="body">
-    <form id="login" class="login" onsubmit="event.preventDefault();login()">
+    <form id="login" class="login">
       <div class="field"><label>Admin Email</label><input id="email" placeholder="godavid914@gmail.com"></div>
       <div class="field"><label>Password</label><input id="password" type="password" placeholder="Enter admin password"></div>
       <button type="submit">Login</button>
@@ -68,12 +68,15 @@
     return j;
   }
   async function login(){
+    const err = document.getElementById('loginErr');
+    err.textContent = 'Logging in...';
     try{
       const r = await fetch(B+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:document.getElementById('email').value.trim(),password:document.getElementById('password').value})});
       const j = await r.json();
       if(!r.ok || !j.data) throw new Error(j.message||'Login failed');
-      setToken(j.data.token); showDash();
-    }catch(e){ document.getElementById('loginErr').textContent=e.message; }
+      setToken(j.data.token);
+      showDash();
+    }catch(e){ err.textContent = e.message; }
   }
   function logout(){ localStorage.removeItem('eblood_token'); location.reload(); }
   async function showDash(){
@@ -88,7 +91,11 @@
       document.getElementById('users').innerHTML = rows.map(x=>'<tr><td>'+(x.user_id??x.id)+'</td><td>'+(x.full_name||'')+'</td><td>'+(x.email||'')+'</td><td><span class="badge">'+(x.role_name||x.role||'')+'</span></td></tr>').join('');
     }catch(e){ document.getElementById('err').textContent='Users: '+e.message; }
   }
-  if(token()) showDash();
+  document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('login');
+    if (form) form.addEventListener('submit', (ev) => { ev.preventDefault(); login(); });
+    if (token()) showDash();
+  });
 </script>
 </body>
 </html>
