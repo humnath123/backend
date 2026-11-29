@@ -49,7 +49,8 @@ async function call(method, path, body, token) {
 
 async function newCustomer(tag) {
   const email = `${tag}${R}@eblood.test`;
-  const phone = '98' + String(R).slice(-8);
+  // users.mobile is unique, so every throwaway customer needs its own number.
+  const phone = '98' + String(Math.floor(10000000 + Math.random() * 89999999));
 
   const reg = await call('POST', '/api/auth/register-customer', {
     fullName: 'AI Test ' + tag,
@@ -64,11 +65,14 @@ async function newCustomer(tag) {
   });
 
   const login = await call('POST', '/api/auth/login', { email, password: 'password123' });
+  const loginData = (login.json && login.json.data) || {};
   return {
     email,
-    token: login.json && login.json.data ? login.json.data.token : null,
-    userId: login.json && login.json.data ? login.json.data.user.userId : null,
+    // The login route returns accessToken; data.token was the older field name.
+    token: loginData.accessToken || loginData.token || null,
+    userId: loginData.user ? loginData.user.userId : null,
     registerStatus: reg.status,
+    loginStatus: login.status,
   };
 }
 
@@ -77,8 +81,8 @@ async function newCustomer(tag) {
 
   const owner = await newCustomer('aiowner');
   const other = await newCustomer('aiother');
-  check('test customer can log in', !!owner.token, { registerStatus: owner.registerStatus });
-  check('second customer can log in', !!other.token);
+  check('test customer can log in', !!owner.token, { registerStatus: owner.registerStatus, loginStatus: owner.loginStatus });
+  check('second customer can log in', !!other.token, { registerStatus: other.registerStatus, loginStatus: other.loginStatus });
   if (!owner.token || !other.token) throw new Error('login failed, cannot continue');
 
   // --- validation and auth guards -------------------------------------------

@@ -32,6 +32,10 @@ const envSchema = Joi.object({
   NVIDIA_BASE_URL: Joi.string().default('https://integrate.api.nvidia.com/v1'),
   NVIDIA_MODEL: Joi.string().required(),
 
+  // Used when the configured model has been retired upstream (NVIDIA 404/410)
+  AI_FALLBACK_MODEL: Joi.string().default('nvidia/nemotron-3.5-bolt-e4b'),
+  AI_TIMEOUT_MS: Joi.number().default(30000),
+
   // AI chat history (optional tuning; defaults are used when unset)
   AI_CHAT_MAX_MESSAGE_CHARS: Joi.number().default(2000),
   AI_CHAT_CONTEXT_MESSAGES: Joi.number().default(20),

@@ -36,15 +36,44 @@ const TIPS = [
 ];
 
 /**
- * Model name currently configured for NVIDIA calls.
+ * Default chat model.
+ *
+ * Chosen by measuring the models available to this account: it answers in
+ * ~0.7-1.4s and returns a real `content` answer in English and Nepali. Most
+ * other models on the account are slow reasoning models (25-100s) that return
+ * only `reasoning_content`, which caused 504 timeouts in production.
+ */
+const DEFAULT_MODEL = 'nvidia/nemotron-3.5-bolt-e4b';
+
+/** Models that answered 404/410 in this process; not retried on later calls. */
+const unavailableModels = new Set();
+
+/**
+ * Primary model configured for NVIDIA calls.
  * Stored on each AI message so history records which model produced it.
  * @returns {string}
  */
 function modelName() {
-  return process.env.NVIDIA_MODEL || 'mistralai/mistral-large-4-1t-a52b';
+  return process.env.NVIDIA_MODEL || DEFAULT_MODEL;
 }
 
-async function chat(messages, language) {
+/**
+ * Model used when the primary one has been retired upstream (404/410).
+ * @returns {string}
+ */
+function fallbackModelName() {
+  return process.env.AI_FALLBACK_MODEL || DEFAULT_MODEL;
+}
+
+/**
+ * One chat completion call against an explicit model.
+ *
+ * @param {Array<{role: string, content: string}>} messages
+ * @param {string|undefined} language
+ * @param {string} model
+ * @returns {Promise<string>} The answer text
+ */
+async function complete(messages, language, model) {
   const apiKey = process.env.NVIDIA_API_KEY;
   if (!apiKey) {
     const err = new Error('AI service is not configured');
@@ -53,7 +82,6 @@ async function chat(messages, language) {
   }
 
   const baseUrl = process.env.NVIDIA_BASE_URL || 'https://integrate.api.nvidia.com/v1';
-  const model = modelName();
   const timeoutMs = Number(process.env.AI_TIMEOUT_MS) || 30000;
 
   const payload = {
@@ -99,6 +127,9 @@ async function chat(messages, language) {
     const text = await resp.text().catch(() => '');
     const err = new Error(`AI upstream error ${resp.status}: ${text.slice(0, 300)}`);
     err.status = 502;
+    err.upstreamStatus = resp.status;
+    // 404/410 means the model itself is gone (retired / not enabled).
+    if (resp.status === 404 || resp.status === 410) err.modelUnavailable = true;
     throw err;
   }
 
@@ -115,8 +146,65 @@ async function chat(messages, language) {
   return reply;
 }
 
+/**
+ * Chat completion that survives a retired model.
+ *
+ * NVIDIA answers 404/410 when a model reaches end of life (as happened with
+ * meta/llama-3.1-70b-instruct). In that case the configured fallback is used
+ * once, and the dead model is skipped for the rest of the process so later
+ * calls do not pay for a failing round-trip.
+ *
+ * @param {Array<{role: string, content: string}>} messages
+ * @param {string|undefined} language
+ * @returns {Promise<{ reply: string, model: string }>}
+ */
+async function chatWithModel(messages, language) {
+  const fallback = fallbackModelName();
+  let primary = modelName();
+
+  if (unavailableModels.has(primary) && fallback && fallback !== primary) {
+    console.warn(`AI model "${primary}" was retired upstream; using "${fallback}". Set NVIDIA_MODEL to "${fallback}".`);
+    primary = fallback;
+  }
+
+  try {
+    const reply = await complete(messages, language, primary);
+    return { reply, model: primary };
+  } catch (err) {
+    if (!err.modelUnavailable || !fallback || fallback === primary) throw err;
+
+    unavailableModels.add(primary);
+    console.warn(
+      `AI model "${primary}" is unavailable upstream (${err.upstreamStatus}); retrying with "${fallback}". ` +
+      `Set NVIDIA_MODEL to "${fallback}" to skip this hop.`
+    );
+
+    const reply = await complete(messages, language, fallback);
+    return { reply, model: fallback };
+  }
+}
+
+/**
+ * Chat completion returning only the answer text.
+ * @param {Array<{role: string, content: string}>} messages
+ * @param {string|undefined} language
+ * @returns {Promise<string>}
+ */
+async function chat(messages, language) {
+  const { reply } = await chatWithModel(messages, language);
+  return reply;
+}
+
 function randomTip() {
   return TIPS[Math.floor(Math.random() * TIPS.length)];
 }
 
-module.exports = { chat, randomTip, SUGGESTED_QUESTIONS, modelName };
+module.exports = {
+  chat,
+  chatWithModel,
+  randomTip,
+  SUGGESTED_QUESTIONS,
+  modelName,
+  fallbackModelName,
+  DEFAULT_MODEL,
+};

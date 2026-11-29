@@ -297,8 +297,11 @@ async function sendMessage({ userId, conversationId = null, message, language, r
   // Phase 3: call NVIDIA, then store the answer (outside any transaction so no
   // pool connection is held for the duration of the request).
   let reply;
+  let usedModel = ai.modelName();
   try {
-    reply = await ai.chat(history, language);
+    const completion = await ai.chatWithModel(history, language);
+    reply = completion.reply;
+    usedModel = completion.model;
   } catch (err) {
     console.error('AI chat failure:', `status=${err.status}`, `message=${err.message}`);
     await recordFailure(convId, prepared.failedMarkerId);
@@ -320,7 +323,7 @@ async function sendMessage({ userId, conversationId = null, message, language, r
         sender: 'AI',
         content: reply,
         status: 'SUCCESS',
-        modelName: ai.modelName(),
+        modelName: usedModel,
       },
       client
     );

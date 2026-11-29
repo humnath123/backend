@@ -140,7 +140,7 @@ async function create(userData, transactionClient = null) {
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
         $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-        $24, $25, $26, $27, $28, $29, $30, $31, $32
+        $24, $25, $26, $27, $28, $29, $30, $31, $32, $33
       ) RETURNING user_id, username, org_id, full_name, email, mobile, password_hash,
                 date_of_birth, blood_group, province, district, municipality, ward,
                 gender, photo_url, GPS, gps_lat, gps_lng, role_id, is_email_verified, address,
