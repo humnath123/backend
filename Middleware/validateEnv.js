@@ -33,8 +33,10 @@ const envSchema = Joi.object({
   NVIDIA_MODEL: Joi.string().required(),
 
   // Used when the configured model has been retired upstream (NVIDIA 404/410)
+  // or too slow to answer before the timeout.
   AI_FALLBACK_MODEL: Joi.string().default('nvidia/nemotron-3.5-bolt-e4b'),
   AI_TIMEOUT_MS: Joi.number().default(30000),
+  AI_SLOW_MODEL_COOLDOWN_MS: Joi.number().default(1800000),
 
   // AI chat history (optional tuning; defaults are used when unset)
   AI_CHAT_MAX_MESSAGE_CHARS: Joi.number().default(2000),

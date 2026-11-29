@@ -49,6 +49,21 @@ const DEFAULT_MODEL = 'nvidia/nemotron-3.5-bolt-e4b';
 const unavailableModels = new Set();
 
 /**
+ * Models that hit the request timeout in this process, with the time recorded.
+ * A slow reasoning model would otherwise cost every caller the full timeout
+ * before the fallback answers; after the first timeout it is skipped for a
+ * while so replies stay fast even when NVIDIA_MODEL still points at it.
+ */
+const slowModels = new Map();
+const SLOW_MODEL_COOLDOWN_MS = Number(process.env.AI_SLOW_MODEL_COOLDOWN_MS) || 30 * 60 * 1000;
+
+/** @param {string} model */
+function isKnownSlow(model) {
+  const seenAt = slowModels.get(model);
+  return Boolean(seenAt) && Date.now() - seenAt < SLOW_MODEL_COOLDOWN_MS;
+}
+
+/**
  * Primary model configured for NVIDIA calls.
  * Stored on each AI message so history records which model produced it.
  * @returns {string}
@@ -159,11 +174,12 @@ async function complete(messages, language, model) {
  * @returns {Promise<{ reply: string, model: string }>}
  */
 async function chatWithModel(messages, language) {
+  const configured = modelName();
   const fallback = fallbackModelName();
-  let primary = modelName();
+  let primary = configured;
 
-  if (unavailableModels.has(primary) && fallback && fallback !== primary) {
-    console.warn(`AI model "${primary}" was retired upstream; using "${fallback}". Set NVIDIA_MODEL to "${fallback}".`);
+  if ((unavailableModels.has(configured) || isKnownSlow(configured)) && fallback && fallback !== configured) {
+    console.warn(`AI model "${configured}" is retired or was too slow earlier; using "${fallback}". Set NVIDIA_MODEL to "${fallback}".`);
     primary = fallback;
   }
 
@@ -176,9 +192,11 @@ async function chatWithModel(messages, language) {
     const timedOut = err.status === 504;
     if ((!err.modelUnavailable && !timedOut) || !fallback || fallback === primary) throw err;
 
-    if (err.modelUnavailable) unavailableModels.add(primary);
+    if (err.modelUnavailable) unavailableModels.add(configured);
+    if (timedOut) slowModels.set(configured, Date.now());
+
     console.warn(
-      `AI model "${primary}" failed (${err.modelUnavailable ? `unavailable ${err.upstreamStatus}` : 'timed out'}); ` +
+      `AI model "${configured}" failed (${err.modelUnavailable ? `unavailable ${err.upstreamStatus}` : 'timed out'}); ` +
       `retrying with "${fallback}". Set NVIDIA_MODEL to "${fallback}" to skip this hop.`
     );
 
