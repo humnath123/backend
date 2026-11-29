@@ -54,30 +54,29 @@ function buildText({ label, heading, name, message, highlight, button: btn, deta
 function renderEmail(opts) {
   const o = opts || {};
   const label = o.label ? `<p style="color:#C8102E;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;margin:0 0 12px;">${esc(o.label)}</p>` : '';
-  const heading = o.heading ? `<h1 style="color:#111827;font-size:24px;font-weight:700;margin:0 0 16px;">${esc(o.heading)}</h1>` : '';
+  const heading = o.heading ? `<h1 style="color:#111827;font-size:22px;font-weight:700;margin:8px 0 20px;">${esc(o.heading)}</h1>` : '';
   const name = o.name ? `<p style="color:#374151;font-size:15px;line-height:1.6;margin:0 0 12px;">Dear ${esc(o.name)},</p>` : '';
-  const message = o.message ? `<p style="color:#4B5563;font-size:15px;line-height:1.6;margin:0 0 12px;">${esc(o.message)}</p>` : '';
+  const message = o.message ? `<p style="color:#374151;font-size:15px;line-height:1.6;margin:0 0 12px;">${esc(o.message)}</p>` : '';
   const details = detailsTable(o.details);
   const highlight = highlightBox(o.highlightKind, o.highlight);
   const btn = o.button ? button(o.button.href, o.button.text) : '';
   const signoff = `<p style="color:#374151;font-size:15px;margin:24px 0 0;">Sincerely,<br><span style="color:#111827;font-weight:600;">e-Blood Team</span></p>`;
 
-  const bodyHtml = `<div style="padding:32px 24px;">${label}${heading}${name}${message}${details}${highlight}${btn}${signoff}</div>`;
+  const bodyHtml = `<div style="padding:32px;">${label}${heading}${name}${message}${details}${highlight}${btn}${signoff}</div>`;
 
   const html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#F3F4F6;">
-<table cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#F3F4F6;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;">
+<body style="margin:0;padding:0;background:#f3f5f8;">
+<table cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f3f5f8;padding:32px 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
 <tr><td align="center">
-<table cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb;">
-<tr><td style="background:#C8102E;height:4px;line-height:4px;font-size:0;">&nbsp;</td></tr>
-<tr><td style="padding:24px 24px 8px;">${logoTag()}</td></tr>
+<table cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;margin:0 auto;">
+<tr><td style="background:#c8102e;height:4px;line-height:4px;font-size:0;border-top:4px solid #c8102e;">&nbsp;</td></tr>
+<tr><td style="padding:28px 24px;border-bottom:1px solid #f1f5f9;">${logoTag()}</td></tr>
 ${bodyHtml}
-<tr><td style="background:#f9fafb;border-top:1px solid #f1f5f9;padding:16px 24px;">
+<tr><td style="background:#f9fafb;border-top:1px solid #f1f5f9;padding:20px 32px;">
 <table cellpadding="0" cellspacing="0" border="0" width="100%"><tr>
-<td style="color:#4B5563;font-size:12px;">Connecting Donors. Saving Lives.</td>
-<td style="color:#9ca3af;font-size:11px;text-align:right;">Automated message. Please do not reply.</td>
-</tr></table>
+<td style="color:#4b5563;font-size:12px;line-height:1.4;">Connecting Donors. Saving Lives.</td>
+</tr><tr><td style="color:#9ca3af;font-size:11px;line-height:1.4;padding-top:4px;">Automated notification. Please do not reply.</td></tr></table>
 </td></tr>
 </table>
 </td></tr>
