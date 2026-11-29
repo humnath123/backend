@@ -73,16 +73,16 @@ app.use(helmet({
 const corsOrigin = (origin, cb) => {
   // Requests without an Origin header (mobile apps, Postman, curl, health checks) are allowed
   if (!origin) return cb(null, true);
-  // Allow all localhost origins in development, including any port
-  // Also allow explicit CORS_ORIGINS in production
-  if (process.env.NODE_ENV !== 'production') {
-    // Allow any http://localhost or http://localhost:port
-    if (/^http:\/\/localhost/.test(origin)) return cb(null, true);
-    // Allow any https://localhost or https://localhost:port
-    if (/^https:\/\/localhost/.test(origin)) return cb(null, true);
+  // Allow any http://localhost or http://localhost:port (Flutter Web local testing)
+  if (/^https?:\/\/localhost(:\d+)?$/.test(origin)) return cb(null, true);
+  // In production, allow explicit CORS_ORIGINS (e.g., https://your-flutter-web.firebaseapp.com)
+  if (process.env.NODE_ENV === 'production') {
+    const allowed = (process.env.CORS_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (allowed.includes(origin)) return cb(null, true);
+  } else {
+    // In development, allow any origin
+    return cb(null, true);
   }
-  const allowed = (process.env.CORS_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
-  if (allowed.includes(origin)) return cb(null, true);
   const err = new Error('Not allowed by CORS');
   err.status = 403;
   cb(err);

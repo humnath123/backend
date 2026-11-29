@@ -109,6 +109,7 @@ router.get(
   '/',
   async (req, res) => {
     try {
+      const pool = require('../Database/pg.js').getPool();
       // Filter by status, blood group, priority, etc.
       const status = req.query.status;
       const blood_group = req.query.blood_group;
@@ -116,15 +117,41 @@ router.get(
       const hospital_id = req.query.hospital_id;
       const where = [];
       const params = [];
-      if (status) { params.push(status); where.push(`status = $${params.length}`); }
-      if (blood_group) { params.push(blood_group); where.push(`blood_group = $${params.length}`); }
-      if (priority) { params.push(priority); where.push(`priority = $${params.length}`); }
-      if (hospital_id) { params.push(parseInt(hospital_id)); where.push(`hospital_id = $${params.length}`); }
+      let paramCount = 0;
+
+      if (status) { paramCount++; params.push(status); where.push(`status = $${paramCount}`); }
+      if (blood_group) { paramCount++; params.push(blood_group); where.push(`blood_group = $${paramCount}`); }
+      if (priority) { paramCount++; params.push(priority); where.push(`priority = $${paramCount}`); }
+      if (hospital_id) { paramCount++; params.push(parseInt(hospital_id)); where.push(`hospital_id = $${paramCount}`); }
+
+      // Role-based filtering:
+      // CUSTOMER sees only their own requests
+      // HOSPITAL sees requests for their hospital
+      // BLOOD_BANK sees all pending/approved requests
+      // ADMIN sees all requests
+      const roleId = req.user.roleId;
+      if (roleId === 2) { // CUSTOMER
+        paramCount++;
+        params.push(req.user.id);
+        where.push(`created_by = $${paramCount}`);
+      } else if (roleId === 3) { // HOSPITAL
+        // Hospital user's org_id maps to hospital_id in blood_requests
+        if (req.user.orgId) {
+          paramCount++;
+          params.push(req.user.orgId);
+          where.push(`hospital_id = $${paramCount}`);
+        } else {
+          // Hospital without org association sees nothing
+          where.push(`1 = 0`);
+        }
+      }
+
       const limit = Math.min(parseInt(req.query.limit) || 50, 100);
       const offset = parseInt(req.query.offset) || 0;
+      const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
       const r = await pool.query(
-        `SELECT * FROM blood_requests ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
-        params
+        `SELECT * FROM blood_requests ${whereSql} ORDER BY created_at DESC LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}`,
+        [...params, limit, offset]
       );
       const requests = r.rows;
 
@@ -376,13 +403,17 @@ router.get(
   '/user/my-requests',
   async (req, res) => {
     try {
-      // Get requests created by this user
-      const requests = []; // placeholder - would query by user_id
+      const pool = require('../Database/pg.js').getPool();
+      const r = await pool.query(
+        `SELECT * FROM blood_requests WHERE created_by = $1 ORDER BY created_at DESC`,
+        [req.user.id]
+      );
+      const requests = r.rows;
 
       res.json({
         status: 'success',
         code: 200,
-        data: { requests, total: 0 },
+        data: { requests, total: requests.length },
         message: 'Your blood requests retrieved successfully'
       });
     } catch (err) {

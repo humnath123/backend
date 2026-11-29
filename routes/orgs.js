@@ -228,6 +228,33 @@ router.put('/blood-banks/admin/:id/reject', auth, checkRole(['ADMIN']), (req, re
 });
 router.put('/blood-banks/admin/:id/suspend', auth, checkRole(['ADMIN']), (req, res) => adminSet('BLOOD_BANK', parseInt(req.params.id), 'SUSPENDED', null, req, res).catch(handle500(res)));
 
+// @route   GET /api/blood-banks
+// @desc    List approved blood banks for dropdown pickers
+// @access  Public
+router.get('/blood-banks', async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT id, name, official_email AS email, status
+       FROM blood_banks
+       WHERE status = 'APPROVED'
+       ORDER BY name ASC`
+    );
+    res.json({
+      status: 'success',
+      code: 200,
+      data: r.rows,
+      message: 'Approved blood banks retrieved successfully'
+    });
+  } catch (err) {
+    console.error('Get blood banks error:', err);
+    res.status(500).json({
+      status: 'error',
+      code: 500,
+      message: 'Server error retrieving blood banks'
+    });
+  }
+});
+
 function handle500(res) {
   return (e) => { console.error('admin error:', e.message); if (!res.headersSent) res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); };
 }

@@ -16,43 +16,67 @@ router.get(
   '/organizations',
   async (req, res) => {
     try {
+      const pool = require('../Database/pg.js').getPool();
       const {
         page = 1, limit = 20, status, org_type, search
       } = req.query;
 
-      // Build query conditions
-      let whereClause = '';
+      const where = [];
       const params = [];
       let paramCount = 0;
 
       if (status) {
         paramCount++;
-        whereClause += ` AND verification_status = :status${paramCount}`;
+        where.push(`verification_status = $${paramCount}`);
         params.push(status);
       }
 
       if (org_type) {
         paramCount++;
-        whereClause += ` AND org_type = :org_type${paramCount}`;
+        where.push(`org_type = $${paramCount}`);
         params.push(org_type);
       }
 
       if (search) {
         paramCount++;
-        whereClause += ` AND (name LIKE :search${paramCount} OR registration_number LIKE :search${paramCount})`;
+        where.push(`(name ILIKE $${paramCount} OR registration_number ILIKE $${paramCount})`);
         params.push(`%${search}%`);
       }
 
-      // In production, would query with pagination from Oracle
-      // For now, return mock data structure
+      const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
+      const lim = Math.min(parseInt(limit), 100);
+      const off = (parseInt(page) - 1) * lim;
+
+      const r = await pool.query(
+        `SELECT org_id, org_type, registration_number, name, email, phone,
+                address, GPS, verification_status, admin_remarks,
+                created_at, updated_at
+         FROM organizations ${whereSql}
+         ORDER BY created_at DESC
+         LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}`,
+        [...params, lim, off]
+      );
+
+      const countR = await pool.query(
+        `SELECT COUNT(*)::int AS total FROM organizations ${whereSql}`,
+        params
+      );
+
+      const total = parseInt(countR.rows[0].total);
+      const pages = Math.ceil(total / lim);
+
       res.json({
         status: 'success',
         code: 200,
         data: {
-          organizations: [],
-          total: 0,
+          organizations: r.rows.map(o => ({
+            ...o,
+            created_at: o.created_at ? new Date(o.created_at).toISOString() : null,
+            updated_at: o.updated_at ? new Date(o.updated_at).toISOString() : null
+          })),
+          total,
           page: parseInt(page),
-          pages: 0
+          pages
         },
         message: 'Organizations retrieved successfully'
       });
@@ -328,23 +352,61 @@ router.get(
   '/users',
   async (req, res) => {
     try {
+      const pool = require('../Database/pg.js').getPool();
       const {
-        page = 1, limit = 20, role, status, search
+        page = 1, limit = 20, role, search
       } = req.query;
 
-      // In production, would query with pagination and filters from Oracle
+      const where = [];
+      const params = [];
+      let paramCount = 0;
+
+      if (role) {
+        paramCount++;
+        where.push(`role = $${paramCount}`);
+        params.push(role);
+      }
+
+      if (search) {
+        paramCount++;
+        where.push(`(full_name ILIKE $${paramCount} OR email ILIKE $${paramCount})`);
+        params.push(`%${search}%`);
+      }
+
+      const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
+      const lim = Math.min(parseInt(limit), 100);
+      const off = (parseInt(page) - 1) * lim;
+
+      const r = await pool.query(
+        `SELECT user_id, full_name, email, role, mobile, district, blood_group,
+                available_to_donate, last_donation_date, created_at
+         FROM users ${whereSql}
+         ORDER BY created_at DESC
+         LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}`,
+        [...params, lim, off]
+      );
+
+      const countR = await pool.query(
+        `SELECT COUNT(*)::int AS total FROM users ${whereSql}`,
+        params
+      );
+
+      const total = parseInt(countR.rows[0].total);
+      const pages = Math.ceil(total / lim);
+
       res.json({
         status: 'success',
         code: 200,
         data: {
-          users: [],
-          total: 0,
+          users: r.rows.map(u => ({
+            ...u,
+            last_donation_date: u.last_donation_date ? new Date(u.last_donation_date).toISOString() : null,
+            created_at: u.created_at ? new Date(u.created_at).toISOString() : null
+          })),
+          total,
           page: parseInt(page),
-          pages: 0,
-          filters: {
-            role: role,
-            status: status
-          }
+          pages,
+          filters: { role, search }
         },
         message: 'Users retrieved successfully'
       });
@@ -422,12 +484,45 @@ router.get(
   ],
   async (req, res) => {
     try {
+      const pool = require('../Database/pg.js').getPool();
+      const { page = 1, limit = 50 } = req.query;
+
+      const lim = Math.min(parseInt(limit), 100);
+      const off = (parseInt(page) - 1) * lim;
+
+      let logs = [];
+      let total = 0;
+
+      try {
+        const r = await pool.query(
+          `SELECT log_id, action, entity_type, entity_id, actor_id, old_values,
+                  new_values, created_at
+           FROM audit_logs
+           ORDER BY created_at DESC
+           LIMIT $1 OFFSET $2`,
+          [lim, off]
+        );
+        logs = r.rows.map(l => ({
+          ...l,
+          created_at: l.created_at ? new Date(l.created_at).toISOString() : null
+        }));
+
+        const countR = await pool.query('SELECT COUNT(*)::int AS total FROM audit_logs');
+        total = parseInt(countR.rows[0].total);
+      } catch (e) {
+        // audit_logs table may not exist yet - return empty
+        logs = [];
+        total = 0;
+      }
+
       res.json({
         status: 'success',
         code: 200,
         data: {
-          logs: [],
-          total: 0
+          logs,
+          total,
+          page: parseInt(page),
+          pages: Math.ceil(total / lim)
         },
         message: 'Audit logs retrieved successfully'
       });
@@ -449,47 +544,91 @@ router.get(
   '/stats',
   async (req, res) => {
     try {
+      const pool = require('../Database/pg.js').getPool();
+
+      // Users total and by role
+      const usersTotal = await pool.query(
+        `SELECT COUNT(*)::int AS total FROM users`
+      );
+      const usersByRole = await pool.query(
+        `SELECT role, COUNT(*)::int AS cnt FROM users GROUP BY role`
+      );
+      const byRole = { ADMIN: 0, CUSTOMER: 0, HOSPITAL: 0, NGO: 0, BLOOD_BANK: 0 };
+      usersByRole.rows.forEach(r => { byRole[r.role] = parseInt(r.cnt); });
+
+      // Organizations
+      const orgsTotal = await pool.query(
+        `SELECT COUNT(*)::int AS total FROM organizations`
+      );
+      const orgsByType = await pool.query(
+        `SELECT org_type, COUNT(*)::int AS cnt FROM organizations GROUP BY org_type`
+      );
+      const orgsByStatus = await pool.query(
+        `SELECT verification_status, COUNT(*)::int AS cnt FROM organizations GROUP BY verification_status`
+      );
+      const byType = { HOSPITAL: 0, NGO: 0, BLOOD_BANK: 0 };
+      orgsByType.rows.forEach(r => { byType[r.org_type] = parseInt(r.cnt); });
+      const verificationBreakdown = { PENDING: 0, APPROVED: 0, REJECTED: 0, SUSPENDED: 0 };
+      orgsByStatus.rows.forEach(r => { verificationBreakdown[r.verification_status] = parseInt(r.cnt); });
+
+      // Requests
+      const requestsTotal = await pool.query(
+        `SELECT COUNT(*)::int AS total FROM blood_requests`
+      );
+      const requestsByStatus = await pool.query(
+        `SELECT status, COUNT(*)::int AS cnt FROM blood_requests GROUP BY status`
+      );
+      const byStatus = {};
+      requestsByStatus.rows.forEach(r => { byStatus[r.status] = parseInt(r.cnt); });
+      const pendingApproval = await pool.query(
+        `SELECT COUNT(*)::int AS cnt FROM blood_requests WHERE status = 'PENDING'`
+      );
+
+      // Donations
+      const donationsTotal = await pool.query(
+        `SELECT COUNT(*)::int AS total FROM donation_records`
+      );
+      const donationsCompleted = await pool.query(
+        `SELECT COUNT(*)::int AS completed FROM donation_records WHERE status = 'COMPLETED'`
+      );
+
+      // Events
+      const eventsTotal = await pool.query(
+        `SELECT COUNT(*)::int AS total FROM events`
+      );
+      const eventsActive = await pool.query(
+        `SELECT COUNT(*)::int AS active FROM events WHERE date >= CURRENT_TIMESTAMP AND status = 'PUBLISHED'`
+      );
+      const eventsCompleted = await pool.query(
+        `SELECT COUNT(*)::int AS completed FROM events WHERE date < CURRENT_TIMESTAMP AND status = 'PUBLISHED'`
+      );
+
       res.json({
         status: 'success',
         code: 200,
         data: {
           users: {
-            total: 0,
-            by_role: {
-              ADMIN: 0,
-              CUSTOMER: 0,
-              HOSPITAL: 0,
-              NGO: 0,
-              BLOOD_BANK: 0
-            }
+            total: parseInt(usersTotal.rows[0].total),
+            by_role: byRole
           },
           organizations: {
-            total: 0,
-            by_type: {
-              HOSPITAL: 0,
-              NGO: 0,
-              BLOOD_BANK: 0
-            },
-            verification_breakdown: {
-              PENDING: 0,
-              APPROVED: 0,
-              REJECTED: 0,
-              SUSPENDED: 0
-            }
+            total: parseInt(orgsTotal.rows[0].total),
+            by_type: byType,
+            verification_breakdown: verificationBreakdown
           },
           requests: {
-            total: 0,
-            by_status: {},
-            pending_approval: 0
+            total: parseInt(requestsTotal.rows[0].total),
+            by_status: byStatus,
+            pending_approval: parseInt(pendingApproval.rows[0].cnt)
           },
           donations: {
-            total: 0,
-            completed: 0
+            total: parseInt(donationsTotal.rows[0].total),
+            completed: parseInt(donationsCompleted.rows[0].completed)
           },
           events: {
-            total: 0,
-            active: 0,
-            completed: 0
+            total: parseInt(eventsTotal.rows[0].total),
+            active: parseInt(eventsActive.rows[0].active),
+            completed: parseInt(eventsCompleted.rows[0].completed)
           }
         },
         message: 'Admin statistics retrieved successfully'

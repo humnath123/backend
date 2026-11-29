@@ -54,6 +54,56 @@ router.post('/deliveries', auth, async (req, res) => {
   } catch (e) { console.error('delivery create error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
 });
 
+// @route   GET /api/deliveries
+// @desc    List deliveries scoped to the logged-in user
+// @access  Private
+router.get('/deliveries', auth, async (req, res) => {
+  try {
+    const { status, limit = 50, offset = 0 } = req.query;
+    const uid = req.user.id;
+    const roleId = req.user.roleId;
+    const where = [];
+    const params = [];
+
+    if (status && VALID.includes(status)) {
+      params.push(status);
+      where.push(`d.status = $${params.length}`);
+    }
+
+    // Non-admin users see only their own deliveries
+    if (roleId !== 1) {
+      params.push(uid);
+      where.push(`(d.created_by = $${params.length} OR d.driver_user_id = $${params.length})`);
+    }
+
+    const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    const lim = Math.min(parseInt(limit), 100);
+    const off = parseInt(offset);
+
+    const r = await pool.query(
+      `SELECT d.*, b.name AS blood_bank_name, u.full_name AS creator_name
+       FROM deliveries d
+       LEFT JOIN blood_banks b ON b.id = d.blood_bank_id
+       LEFT JOIN users u ON u.user_id = d.created_by
+       ${whereSql}
+       ORDER BY d.created_at DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, lim, off]
+    );
+
+    res.json({
+      status: 'success',
+      code: 200,
+      data: r.rows,
+      total: r.rows.length,
+      message: 'Deliveries retrieved successfully'
+    });
+  } catch (e) {
+    console.error('deliveries list error:', e.message);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+  }
+});
+
 router.get('/deliveries/:id', auth, async (req, res) => {
   try {
     const d = await getDelivery(parseInt(req.params.id));

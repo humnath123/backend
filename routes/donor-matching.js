@@ -1,9 +1,10 @@
 const express = require('express');
 const router = express.Router();
-const { body, param, validationResult } = require('express-validator');
+const { body, param, query, validationResult } = require('express-validator');
 const DonorMatch = require('../Models/donor_matches');
 const BloodRequest = require('../Models/blood_requests');
 const User = require('../Models/users');
+const pool = require('../Database/pg.js').getPool();
 const { auth, checkRole } = require('../Middleware/auth');
 const { generateToken, sendEmail } = require('../Utils/mailer');
 
@@ -115,29 +116,64 @@ router.post(
 router.get(
   '/nearby',
   [
-    // Bounding box parameters
-    body('group').optional().isIn(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'])
+    // Query parameters
+    query('group').optional().isIn(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'])
       .withMessage('Valid blood group optional'),
-    body('component').optional().isIn(['Whole Blood', 'PRBC', 'Platelets', 'FFP'])
+    query('component').optional().isIn(['Whole Blood', 'PRBC', 'Platelets', 'FFP'])
       .withMessage('Valid component optional'),
-    body('max_distance_km').optional().isFloat({ min: 0 })
+    query('max_distance_km').optional().isFloat({ min: 0 })
       .withMessage('Max distance must be positive'),
-    body('latitude').optional().isFloat(),
-    body('longitude').optional().isFloat(),
+    query('latitude').optional().isFloat(),
+    query('longitude').optional().isFloat(),
   ],
   handleValidationErrors,
   async (req, res) => {
     try {
       const { group, component, max_distance_km, latitude, longitude } = req.query;
 
-      // In production, would calculate Haversine distance in SQL
-      // with bounding-box prefilter (Oracle has no RADIANS(), convert using ACOS(-1)/180)
-      // Default 10 km; authorized staff may expand
+      const defaultDistance = 10;
+      const maxKm = max_distance_km ? parseFloat(max_distance_km) : defaultDistance;
+
+      let sql = `
+        SELECT u.user_id AS id, u.full_name, u.email, u.mobile, u.blood_group,
+               u.district, u.available_to_donate, u.last_donation_date,
+               u.gps,
+               (6371 * acos(
+                 cos(radians($1)) * cos(radians(u.gps_lat)) * cos(radians(u.gps_lng) - radians($2)) +
+                 sin(radians($1)) * sin(radians(u.gps_lat))
+               )) AS distance_km
+        FROM users u
+        WHERE u.role_id = 2
+          AND u.available_to_donate = 1
+          AND u.gps_lat IS NOT NULL
+          AND u.gps_lng IS NOT NULL
+      `;
+
+      const params = [latitude || 27.7172, longitude || 85.3240]; // default Kathmandu
+      let paramIndex = 3;
+
+      if (group) {
+        sql += ` AND u.blood_group = $${paramIndex}`;
+        params.push(group);
+        paramIndex++;
+      }
+
+      sql += ` HAVING distance_km <= $${paramIndex}`;
+      params.push(maxKm);
+      paramIndex++;
+
+      sql += ` ORDER BY distance_km ASC LIMIT 50`;
+
+      const r = await pool.query(sql, params);
 
       res.json({
         status: 'success',
         code: 200,
-        data: { donors: [], total: 0, max_distance_km: 10 },
+        data: {
+          donors: r.rows,
+          total: r.rows.length,
+          max_distance_km: maxKm
+        },
         message: 'Nearby donors retrieved successfully'
       });
     } catch (err) {

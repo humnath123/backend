@@ -268,6 +268,34 @@ router.post(
   }
 );
 
+// @route   GET /api/hospitals
+// @desc    List approved hospitals for dropdown pickers
+// @access  Public
+router.get('/', async (req, res) => {
+  try {
+    const pool = require('../Database/pg.js').getPool();
+    const r = await pool.query(
+      `SELECT org_id AS id, name, address AS district, org_type AS type, verification_status AS status
+       FROM organizations
+       WHERE org_type = 'HOSPITAL' AND verification_status = 'APPROVED'
+       ORDER BY name ASC`
+    );
+    res.json({
+      status: 'success',
+      code: 200,
+      data: r.rows,
+      message: 'Approved hospitals retrieved successfully'
+    });
+  } catch (err) {
+    console.error('Get hospitals error:', err);
+    res.status(500).json({
+      status: 'error',
+      code: 500,
+      message: 'Server error retrieving hospitals'
+    });
+  }
+});
+
 // Customer login with role-based redirect
 // @route   GET /api/auth/me
 // @desc    Get current user profile

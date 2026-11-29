@@ -85,6 +85,32 @@ router.put('/offers/:id/reject', auth, checkRole(['ADMIN']), async (req, res) =>
   res.json({ status: 'success', code: 200, data: { id: r.rows[0].id, status: 'REJECTED' }, message: 'Rejected' });
 });
 
+// @route   GET /api/offers/admin/pending
+// @desc    List pending business offers for admin approval
+// @access  Private (ADMIN only)
+router.get('/offers/admin/pending', auth, checkRole(['ADMIN']), async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT o.id, o.business_id, o.title, o.discount, o.expiry, o.total_limit, o.terms,
+              o.status, o.reviewed_by, o.reviewed_at, o.created_at,
+              b.name AS business_name, b.official_email
+       FROM offers o
+       JOIN businesses b ON b.id = o.business_id
+       WHERE o.status = 'PENDING'
+       ORDER BY o.created_at ASC`
+    );
+    res.json({
+      status: 'success',
+      code: 200,
+      data: r.rows,
+      message: 'Pending offers retrieved successfully'
+    });
+  } catch (e) {
+    console.error('offers admin pending error:', e.message);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+  }
+});
+
 // Donor: my codes
 router.get('/promo-codes/mine', auth, async (req, res) => {
   const r = await pool.query(`SELECT pc.code, pc.status, pc.issued_at, pc.redeemed_at, o.title, o.discount, o.expiry, o.terms, b.name AS business

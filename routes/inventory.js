@@ -73,11 +73,20 @@ router.get(
   '/low-stock',
   async (req, res) => {
     try {
-      // In production, would query with thresholds from config
+      const threshold = parseInt(req.query.threshold) || 5;
+      const r = await pool.query(
+        `SELECT inventory_id, batch_reference, group_name, component_type,
+                quantity, available_quantity, reserved_quantity, status,
+                expiry_date, last_updated
+         FROM blood_inventory
+         WHERE status = 'AVAILABLE' AND available_quantity <= $1
+         ORDER BY available_quantity ASC`,
+        [threshold]
+      );
       res.json({
         status: 'success',
         code: 200,
-        data: { low_stock: [] },
+        data: { low_stock: r.rows },
         message: 'Low stock alerts retrieved successfully'
       });
     } catch (err) {
@@ -98,11 +107,22 @@ router.get(
   '/expiry-alerts',
   async (req, res) => {
     try {
-      // In production, would query for stock expiring within threshold
+      const days = parseInt(req.query.days) || 7;
+      const r = await pool.query(
+        `SELECT inventory_id, batch_reference, group_name, component_type,
+                quantity, available_quantity, reserved_quantity, status,
+                expiry_date, last_updated
+         FROM blood_inventory
+         WHERE status = 'AVAILABLE'
+           AND expiry_date <= CURRENT_DATE + INTERVAL '$1 days'
+           AND expiry_date > CURRENT_DATE
+         ORDER BY expiry_date ASC`,
+        [days]
+      );
       res.json({
         status: 'success',
         code: 200,
-        data: { expiring: [] },
+        data: { expiring: r.rows },
         message: 'Expiry alerts retrieved successfully'
       });
     } catch (err) {
