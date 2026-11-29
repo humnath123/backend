@@ -21,7 +21,8 @@
     { "name": "Customers", "description": "Customer routes" },
     { "name": "Hospitals", "description": "Hospital routes" },
     { "name": "NGOs", "description": "NGO routes" },
-    { "name": "BloodBanks", "description": "Blood bank routes" }
+    { "name": "BloodBanks", "description": "Blood bank routes" },
+    { "name": "AI", "description": "eBlood AI assistant and persistent chat history" }
   ],
   "components": {
     "schemas": {
@@ -657,6 +658,211 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/ai/chat": {
+      "post": {
+        "tags": ["AI"],
+        "summary": "Ask eBlood AI",
+        "description": "With a Bearer token the turn is stored and the saved message ids are returned. Without a token only the legacy { question } / { messages } shape is answered and nothing is stored.",
+        "security": [{ "jwtAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "message": { "type": "string", "description": "Customer message, max 2000 characters" },
+                  "conversationId": { "type": "integer", "description": "Omit to start a new conversation owned by the caller" },
+                  "language": { "type": "string" },
+                  "retry": { "type": "boolean", "description": "Re-answer the last unanswered message instead of storing a duplicate" }
+                },
+                "required": ["message"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "AI reply with data.conversationId, data.userMessage, data.assistantMessage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation error, empty message or invalid conversation id" },
+          "401": { "description": "Missing or invalid JWT" },
+          "403": { "description": "Conversation belongs to another user" },
+          "404": { "description": "Conversation not found" },
+          "429": { "description": "AI rate limit reached" },
+          "502": { "description": "NVIDIA error: user message kept, no AI answer stored, retry allowed" },
+          "503": { "description": "AI is not configured on the server" },
+          "504": { "description": "NVIDIA request timed out" }
+        }
+      }
+    },
+    "/api/ai/conversations": {
+      "parameters": [
+        { "name": "limit", "in": "query", "type": "integer", "description": "Page size, default 50, max 200" },
+        { "name": "offset", "in": "query", "type": "integer", "description": "Rows to skip, default 0" },
+        { "name": "includeArchived", "in": "query", "type": "boolean", "description": "Include archived conversations, default false" }
+      ],
+      "get": {
+        "tags": ["AI"],
+        "summary": "List the caller's conversations, latest activity first",
+        "security": [{ "jwtAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "data.conversations[] with title, dates, messageCount and lastMessage preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "401": { "description": "Missing or invalid JWT" },
+          "429": { "description": "Rate limited" }
+        }
+      },
+      "post": {
+        "tags": ["AI"],
+        "summary": "Create an empty conversation",
+        "security": [{ "jwtAuth": [] }],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": { "type": "string", "description": "Optional title, defaults to New conversation" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Conversation created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "401": { "description": "Missing or invalid JWT" }
+        }
+      },
+      "delete": {
+        "tags": ["AI"],
+        "summary": "Clear the caller's whole chat history",
+        "security": [{ "jwtAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "data.deletedConversations and data.deletedMessages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "401": { "description": "Missing or invalid JWT" }
+        }
+      }
+    },
+    "/api/ai/conversations/{conversationId}": {
+      "parameters": [
+        { "name": "conversationId", "in": "path", "type": "integer", "required": true }
+      ],
+      "get": {
+        "tags": ["AI"],
+        "summary": "Get one conversation with a page of messages",
+        "security": [{ "jwtAuth": [] }],
+        "parameters": [
+          { "name": "limit", "in": "query", "type": "integer", "description": "Page size, default 50, max 200" },
+          { "name": "before", "in": "query", "type": "integer", "description": "Return messages older than this message id" }
+        ],
+        "responses": {
+          "200": {
+            "description": "data.conversation plus data.messages[] in chronological order and data.pagination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid conversation id or pagination values" },
+          "401": { "description": "Missing or invalid JWT" },
+          "403": { "description": "Conversation belongs to another user" },
+          "404": { "description": "Conversation not found" }
+        }
+      },
+      "patch": {
+        "tags": ["AI"],
+        "summary": "Rename or archive a conversation",
+        "security": [{ "jwtAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": { "type": "string", "description": "New title, max 120 characters" },
+                  "isArchived": { "type": "boolean", "description": "true archives, false restores" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Conversation updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "400": { "description": "Nothing to update, empty title or invalid conversation id" },
+          "401": { "description": "Missing or invalid JWT" },
+          "403": { "description": "Conversation belongs to another user" },
+          "404": { "description": "Conversation not found" }
+        }
+      },
+      "delete": {
+        "tags": ["AI"],
+        "summary": "Delete one conversation and its messages",
+        "security": [{ "jwtAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Conversation deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "401": { "description": "Missing or invalid JWT" },
+          "403": { "description": "Conversation belongs to another user" },
+          "404": { "description": "Conversation not found" }
         }
       }
     }

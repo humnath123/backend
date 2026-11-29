@@ -35,6 +35,15 @@ const TIPS = [
   'Wait at least 3 months between whole blood donations.',
 ];
 
+/**
+ * Model name currently configured for NVIDIA calls.
+ * Stored on each AI message so history records which model produced it.
+ * @returns {string}
+ */
+function modelName() {
+  return process.env.NVIDIA_MODEL || 'mistralai/mistral-large-4-1t-a52b';
+}
+
 async function chat(messages, language) {
   const apiKey = process.env.NVIDIA_API_KEY;
   if (!apiKey) {
@@ -44,7 +53,8 @@ async function chat(messages, language) {
   }
 
   const baseUrl = process.env.NVIDIA_BASE_URL || 'https://integrate.api.nvidia.com/v1';
-  const model = process.env.NVIDIA_MODEL || 'meta/llama-3.1-70b-instruct';
+  const model = modelName();
+  const timeoutMs = Number(process.env.AI_TIMEOUT_MS) || 30000;
 
   const payload = {
     model,
@@ -57,18 +67,37 @@ async function chat(messages, language) {
     max_tokens: 900,
   };
 
-  const resp = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(payload),
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  let resp;
+  try {
+    resp = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (fetchErr) {
+    clearTimeout(timeoutId);
+    if (fetchErr.name === 'AbortError') {
+      const err = new Error('AI upstream request timed out');
+      err.status = 504;
+      throw err;
+    }
+    const err = new Error(`AI upstream request failed: ${fetchErr.message}`);
+    err.status = 502;
+    throw err;
+  }
+
+  clearTimeout(timeoutId);
 
   if (!resp.ok) {
     const text = await resp.text().catch(() => '');
-    const err = new Error(`AI upstream error ${resp.status}: ${text.slice(0, 200)}`);
+    const err = new Error(`AI upstream error ${resp.status}: ${text.slice(0, 300)}`);
     err.status = 502;
     throw err;
   }
@@ -90,4 +119,4 @@ function randomTip() {
   return TIPS[Math.floor(Math.random() * TIPS.length)];
 }
 
-module.exports = { chat, randomTip, SUGGESTED_QUESTIONS };
+module.exports = { chat, randomTip, SUGGESTED_QUESTIONS, modelName };

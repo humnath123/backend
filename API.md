@@ -75,10 +75,28 @@ Blood bank body: name, operator_type (Government|Hospital-based|Red Cross|Privat
 | POST | `/api/blood-banks/:id/stock` | { blood_group, component, units, collection_date, expiry_date } starts empty |
 | POST | `/api/blood-banks/:id/reserve` | { blood_group, component, units } transaction, 409 if insufficient, no double booking |
 
-## AI
-| POST | `/api/ai/chat` | { question, language? } or { messages, language? } -> data.reply + disclaimer |
+## AI (assistant + persistent chat history)
+Tables: `ai_conversations(conversation_id, user_id -> users ON DELETE CASCADE, title, is_archived, created_at, updated_at)` and
+`ai_messages(message_id, conversation_id -> ai_conversations ON DELETE CASCADE, sender USER|AI, message_content, message_status SUCCESS|FAILED, model_name, created_at)`.
+Run the migration once: `npm run migrate:ai`. The owner is always `req.user.id` from the JWT, never a client-sent user id.
+
+Public, nothing stored:
 | GET | `/api/ai/tip` | home tip card |
 | GET | `/api/ai/suggested-questions` | |
+| POST | `/api/ai/chat` | legacy { question, language? } or { messages, language? } -> data.reply (unchanged, no token needed) |
+
+Customer chat history (Bearer token required on every route below):
+| POST | `/api/ai/chat` | { message, conversationId?, language?, retry? } -> data.conversationId, data.userMessage, data.assistantMessage, data.title |
+| POST | `/api/ai/conversations` | { title? } -> 201 data.conversation |
+| GET | `/api/ai/conversations` | ?limit=50&offset=0&includeArchived=false -> data.conversations[] (conversationId, title, created/updated, messageCount, lastMessage) latest activity first |
+| GET | `/api/ai/conversations/:conversationId` | ?limit=50&before=messageId -> data.conversation + data.messages[] chronological + data.pagination{limit,before,total,hasMore} |
+| PATCH | `/api/ai/conversations/:conversationId` | { title } rename, or { isArchived } archive/restore |
+| DELETE | `/api/ai/conversations/:conversationId` | deletes the conversation; its messages go with it (cascade) |
+| DELETE | `/api/ai/conversations` | clears the caller's whole history -> data.deletedConversations, data.deletedMessages |
+
+Chat turn rules: the user message is stored before NVIDIA is called, so an upstream outage never loses it. The answer is stored with message_status=SUCCESS and model_name. A failed call stores an empty FAILED marker (never fabricated answer text) and returns data.conversationId + data.userMessage + retryable=true; FAILED markers are never sent back to the model as context. To retry, send { conversationId, retry: true } (or the same message again): the unanswered question is reused instead of duplicated.
+Context sent upstream: the last AI_CHAT_CONTEXT_MESSAGES (20) successful messages of that conversation only, capped at AI_CHAT_CONTEXT_CHARS (12000) characters.
+Statuses: 200 ok, 201 created, 400 validation / empty message / invalid id / bad pagination, 401 missing or invalid JWT, 403 conversation owned by another user, 404 unknown conversation, 429 rate limited (20 chat calls per minute per user by default), 502 NVIDIA error, 503 AI not configured, 504 NVIDIA timeout. Validation failures also return `fieldErrors`.
 
 ## Forgot Password (all account types)
 | POST | `/api/auth/forgot-password` | { email } -> generic response, 6-digit code (crypto.randomInt), 10 min, one-time, 5 attempts, 60s resend, per-email+IP limit |

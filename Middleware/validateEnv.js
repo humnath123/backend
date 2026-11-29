@@ -32,6 +32,16 @@ const envSchema = Joi.object({
   NVIDIA_BASE_URL: Joi.string().default('https://integrate.api.nvidia.com/v1'),
   NVIDIA_MODEL: Joi.string().required(),
 
+  // AI chat history (optional tuning; defaults are used when unset)
+  AI_CHAT_MAX_MESSAGE_CHARS: Joi.number().default(2000),
+  AI_CHAT_CONTEXT_MESSAGES: Joi.number().default(20),
+  AI_CHAT_CONTEXT_CHARS: Joi.number().default(12000),
+  AI_CHAT_HISTORY_PAGE_SIZE: Joi.number().default(50),
+  AI_CHAT_MAX_PAGE_SIZE: Joi.number().default(200),
+  AI_CHAT_RATE_WINDOW_MS: Joi.number().default(60000),
+  AI_CHAT_RATE_MAX: Joi.number().default(20),
+  AI_HISTORY_RATE_MAX: Joi.number().default(120),
+
   // Admin credentials (used once by seed script)
   ADMIN_EMAIL: Joi.string().email().default('admin@eblood.example'),
   ADMIN_PASSWORD: Joi.string().default('admin123'),
