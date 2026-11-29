@@ -78,12 +78,18 @@ async function buildCertPdf(c) {
   const path = require('path');
   const esc = (v) => String(v == null ? '' : v).replace(/[^\x20-\x7E]/g, ' ').replace(/([\\()])/g, '\\$1');
   const W = 842, H = 595;
-  const CRIM = '0.545 0.082 0.145', GOLD = '0.773 0.627 0.349', DARK = '0.12 0.12 0.12', IVORY = '1 0.99 0.96';
-  // QR
+  // Premium dark colors - no light/grey transparencies that wash out text
+  const CRIM = '0.33 0.0 0.082',    // #A50021 dark crimson
+      CHARCOAL = '0.1 0.1 0.1',     // #191919 dark charcoal
+      GOLD = '0.773 0.627 0.349',   IVORY = '1 0.99 0.96';
+  // QR code
   const qr = QR.create('Thanks for blood donation', { errorCorrectionLevel: 'M' });
   const qs = qr.modules.size;
   const qraw = Buffer.alloc(qs * qs * 3);
-  for (let y = 0; y < qs; y++) for (let x = 0; x < qs; x++) { const v = qr.modules.get(y, x) ? 0 : 255; const o = (y*qs+x)*3; qraw[o]=v; qraw[o+1]=v; qraw[o+2]=v; }
+  for (let y = 0; y < qs; y++) for (let x = 0; x < qs; x++) {
+    const v = qr.modules.get(y, x) ? 0 : 255;
+    const o = (y*qs+x)*3; qraw[o]=v; qraw[o+1]=v; qraw[o+2]=v;
+  }
   const qimg = zlib.deflateSync(qraw);
   // Logo PNG -> RGB
   let logoW = 0, logoH = 0, logoImg = Buffer.alloc(0);
@@ -94,62 +100,69 @@ async function buildCertPdf(c) {
     for (let i = 0; i < logoW * logoH; i++) { lraw[i*3] = png.data[i*4]; lraw[i*3+1] = png.data[i*4+1]; lraw[i*3+2] = png.data[i*4+2]; }
     logoImg = zlib.deflateSync(lraw);
   } catch (e) {}
-  const name = titleCase(c.donor_name);
+  const name = esc(titleCase(c.donor_name));
   const blood = c.blood_group || 'A+';
   const donDate = fullDate(c.donation_date);
   const cid = String(c.certificate_id || '');
   const rect = (x,y,w,h,lw) => lw + ' 0 0 ' + lw + ' ' + x + ' ' + y + ' re S';
   let s = '';
+  // Background - ivory base, no washout
   s += IVORY + ' rg 0 0 ' + W + ' ' + H + ' re f\n';
-  // watermark
-  s += '0.94 0.93 0.90 rg BT /F2 90 Tf ' + (W/2 - 180) + ' ' + (H/2 - 30) + ' Td (eBlood) Tj ET\n';
-  // borders
-  s += CRIM + ' RG ' + rect(16,16,W-32,H-32,3) + '\n';
-  s += GOLD + ' RG ' + rect(22,22,W-44,H-44,1) + '\n';
-  // corner flourishes
-  const corner = (x,y) => GOLD + ' RG ' + x + ' ' + y + ' 26 3 re f ' + x + ' ' + y + ' 3 26 re f\n';
-  s += corner(16,16) + corner(W-42,16) + corner(16,H-42) + corner(W-42,H-42);
-  // logo top center
+  // Subtle watermark - very faint, behind all content
+  s += '0.9 0.9 0.9 rg BT /F2 60 Tf ' + (W/2 - 100) + ' ' + (H/2 + 20) + ' Td (eBlood) Tj ET\n';
+  // Inner border - dark crimson solid
+  s += CRIM + ' RG ' + '16 16 ' + (W-32) + ' ' + (H-32) + ' re f\n';
+  // Top logo - small professional size at the very top inside the border
   if (logoW) {
-    const lw = 150, lh = lw * (logoH / logoW), lx = W/2 - lw/2, ly = H - 40 - lh;
+    const lw = 80, lh = lw * (logoH / logoW), lx = W/2 - lw/2, ly = H - 55 - lh;
+    // Keep logo within top margin (16px from border)
+    if (ly < 16) { ly = 16; lh = lw * (logoH / logoW) * (16 / Math.max(1, H - 55 - 16)); }
     s += 'q ' + lw + ' 0 0 ' + lh + ' ' + lx + ' ' + ly + ' cm /Im2 Do Q\n';
   }
-  // title
-  s += 'BT /F2 30 Tf ' + (W/2 - 205) + ' ' + (H - 165) + ' Td (CERTIFICATE OF APPRECIATION) Tj ET\n';
-  s += GOLD + ' RG ' + (W/2 - 120) + ' ' + (H - 175) + ' 240 2 re f\n';
-  s += 'BT /F1 12 Tf ' + (W/2 - 115) + ' ' + (H - 192) + ' Td (Presented with gratitude for your life-saving contribution.) Tj ET\n';
-  s += 'BT /F1 12 Tf ' + (W/2 - 55) + ' ' + (H - 222) + ' Td (PRESENTED TO) Tj ET\n';
-  // donor name
-  s += 'BT /F2 40 Tf ' + (W/2 - name.length*11) + ' ' + (H - 268) + ' Td (' + esc(name) + ') Tj ET\n';
-  // details row
+  // Certificate title - centered, large, dark crimson
+  s += 'BT /F2 32 Tf ' + (W/2 - 140) + ' ' + (H - 180) + ' Td (CERTIFICATE OF APPRECIATION) Tj ET\n';
+  // Subtitle - presented with gratitude
+  s += 'BT /F1 13 Tf ' + (W/2 - 210) + ' ' + (H - 200) + ' Td (Presented with gratitude for your life-saving contribution) Tj ET\n';
+  // Donor name - extra large, bold, dark crimson, centered
+  s += 'BT /F2 42 Tf ' + (W/2 - (name.length * 10.5)) + ' ' + (H - 270) + ' Td (' + name + ') Tj ET\n';
+  // Divider line under donor name
+  s += CRIM + ' RG ' + '260 ' + (H - 285) + ' 80 2 re f\n';
+  // Details section - three aligned columns below donor name area
   const cols = [['BLOOD GROUP', blood], ['DONATION DATE', donDate], ['CERTIFICATE ID', cid]];
-  const colW = 220, gap = 20, totalW = cols.length*colW + (cols.length-1)*gap;
-  let cx = (W - totalW)/2; const cy = H - 320;
+  const colW = 200, gap = 24, totalW = cols.length*colW + (cols.length-1)*gap;
+  let cx = (W - totalW)/2; const cy = H - 330;
   cols.forEach((col, i) => {
-    s += 'BT /F1 10 Tf ' + (cx + 10) + ' ' + (cy + 22) + ' Td (' + esc(col[0]) + ') Tj ET\n';
-    s += 'BT /F2 13 Tf ' + (cx + 10) + ' ' + (cy + 4) + ' Td (' + esc(col[1]) + ') Tj ET\n';
-    if (i < cols.length - 1) s += GOLD + ' RG ' + (cx + colW + gap/2) + ' ' + (cy - 4) + ' 1 36 re f\n';
+    // Label - small, uppercase, dark charcoal
+    s += 'BT /F1 9 Tf ' + (cx + 10) + ' ' + (cy + 20) + ' Td (' + esc(col[0]) + ') Tj ET\n';
+    // Value - medium, bold, dark charcoal
+    s += 'BT /F2 14 Tf ' + (cx + 10) + ' ' + (cy + 4) + ' Td (' + esc(col[1]) + ') Tj ET\n';
+    if (i < cols.length - 1) s += CRIM + ' RG ' + (cx + colW + gap/2) + ' ' + (cy - 2) + ' 1 30 re f\n';
     cx += colW + gap;
   });
-  // appreciation
-  s += 'BT /F1 12 Tf ' + (W/2 - 195) + ' ' + (H - 365) + ' Td (Your generosity represents the true spirit of humanity. Your contribution) Tj ET\n';
-  s += 'BT /F1 12 Tf ' + (W/2 - 195) + ' ' + (H - 381) + ' Td (brings hope to patients, saves lives, and strengthens our community.) Tj ET\n';
-  // QR
-  const iw = 92, ix = 60, iy = 60;
-  s += 'q ' + iw + ' 0 0 ' + iw + ' ' + ix + ' ' + iy + ' cm /Im1 Do Q\n';
-  s += 'BT /F1 9 Tf ' + ix + ' ' + (iy - 14) + ' Td (Scan: Thanks for blood donation) Tj ET\n';
-  s += 'BT /F2 10 Tf ' + ix + ' ' + (iy - 28) + ' Td (' + esc(cid) + ') Tj ET\n';
-  // signatures
-  const sigs = [['Humnath Pokharel','CEO, eBlood'],['Surav Bogati','CFO, eBlood'],['Prashant Syangtan','Managing Director']];
-  const sw2 = 190, sy2 = 70;
-  sigs.forEach((sg, i) => {
-    const x = 250 + i * (sw2 + 15);
-    s += DARK + ' RG ' + x + ' ' + (sy2 + 18) + ' ' + sw2 + ' 1 re f\n';
-    s += 'BT /F2 11 Tf ' + (x + 8) + ' ' + (sy2 + 4) + ' Td (' + esc(sg[0]) + ') Tj ET\n';
-    s += 'BT /F1 9 Tf ' + (x + 8) + ' ' + (sy2 - 10) + ' Td (' + esc(sg[1]) + ') Tj ET\n';
+  // Appreciation message - centered, elegant, readable, split across lines
+  const apprec = 'Your generosity represents the true spirit of humanity. Your contribution brings hope to patients, saves lives, and strengthens our community.';
+  const appLines = apprec.split('. ').filter(l => l.length > 0);
+  appLines.forEach((line, idx) => {
+    s += 'BT /F1 12 Tf ' + (W/2 - 200) + ' ' + (H - 380 - idx * 20) + ' Td (' + line + '. ) Tj ET\n';
   });
-  // footer
-  s += 'BT /F1 9 Tf ' + (W/2 - 120) + ' 34 Td (eBlood  •  Connecting Donors. Saving Lives.) Tj ET\n';
+  // QR code - right side, small
+  const iw = 80, ix = W - 130, iy = 60;
+  s += 'q ' + iw + ' 0 0 ' + iw + ' ' + ix + ' ' + iy + ' cm /Im1 Do Q\n';
+  s += 'BT /F1 8 Tf ' + (ix + 10) + ' ' + (iy - 10) + ' Td (Scan: Thanks for blood donation) Tj ET\n';
+  s += 'BT /F2 9 Tf ' + (ix + 10) + ' ' + (iy - 24) + ' Td (' + esc(cid) + ') Tj ET\n';
+  // Signatures - three sections evenly at the bottom, inside the border
+  const sigs = [['Humnath Pokharel','CEO, eBlood'],['Surav Bogati','CFO, eBlood'],['Prashant Syangtan','Managing Director']];
+  const sw = 180, sh = 50, sigY = 80, gapX = 20;
+  sigs.forEach((sg, i) => {
+    const x = 25 + i * (sw + gapX);
+    // Signature line - dark charcoal
+    s += DARK + ' RG ' + x + ' ' + (sigY + 30) + ' ' + sw + ' 1 re f\n';
+    s += 'BT /F2 12 Tf ' + (x + 8) + ' ' + (sigY + 26) + ' Td (' + esc(sg[0]) + ') Tj ET\n';
+    // Designation - smaller, readable, dark charcoal
+    s += 'BT /F1 9 Tf ' + (x + 8) + ' ' + (sigY + 8) + ' Td (' + esc(sg[1]) + ') Tj ET\n';
+  });
+  // Footer line - subtle, dark charcoal
+  s += 'BT /F1 8 Tf ' + (W/2 - 100) + ' 24 Td (eBlood • Connecting Donors. Saving Lives) Tj ET\n';
   const objs = [
     '<</Type/Catalog/Pages 2 0 R>>',
     '<</Type/Pages/Kids[3 0 R]/Count 1>>',

@@ -124,6 +124,7 @@ app.get('/health', healthCheckHandler);
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
 // Admin panel
+app.get('/logo.png', (req, res) => res.sendFile(require('path').join(__dirname, '..', 'assets', 'eblood-logo.png')));
 app.get('/admin', (req, res) => res.sendFile(require('path').join(__dirname, '..', 'public', 'admin.html')));
 
 // 404 handler

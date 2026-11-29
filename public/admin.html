@@ -5,33 +5,51 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>eBlood Admin</title>
 <style>
-  body{font-family:Inter,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f5f7;margin:0;color:#111827}
-  .card{max-width:960px;margin:32px auto;background:#fff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.06)}
-  .banner{background:#8B1525;border-bottom:2px solid #C5A059;color:#fff;padding:16px 24px;font-size:20px;font-weight:700}
-  .body{padding:24px}
-  input,button{padding:10px 14px;border-radius:8px;border:1px solid #d1d5db;font-size:14px}
-  button{background:#8B1525;color:#fff;border:none;font-weight:700;cursor:pointer}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:16px 0}
-  .stat{background:#FDFBF7;border:1px solid #E5DEC9;border-radius:8px;padding:14px}
-  .stat b{display:block;font-size:22px;color:#8B1525}
-  table{width:100%;border-collapse:collapse;margin-top:16px;font-size:14px}
-  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #f1f5f9}
-  th{color:#6b7280;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
-  .err{color:#b91c1c;margin-top:10px}
+  *{box-sizing:border-box}
+  body{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(135deg,#f4f5f7 0%,#eceff3 100%);margin:0;color:#111827;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:32px 16px}
+  .card{width:100%;max-width:980px;background:#fff;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;box-shadow:0 10px 30px rgba(17,24,39,.08)}
+  .banner{background:linear-gradient(135deg,#8B1525 0%,#a81c2e 100%);border-bottom:2px solid #C5A059;color:#fff;padding:22px 28px;display:flex;align-items:center;gap:16px}
+  .banner img{height:46px;width:auto;background:#fff;border-radius:10px;padding:4px}
+  .banner h1{font-size:20px;margin:0;font-weight:700;letter-spacing:.02em}
+  .banner p{margin:2px 0 0;font-size:12px;color:#f5e6c8}
+  .body{padding:28px}
+  .login{max-width:420px;margin:0 auto}
+  .field{margin-bottom:14px}
+  .field label{display:block;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px}
+  input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid #d1d5db;font-size:15px;outline:none;transition:border .15s}
+  input:focus{border-color:#8B1525;box-shadow:0 0 0 3px rgba(139,21,37,.12)}
+  button{width:100%;padding:12px 16px;border-radius:10px;border:none;background:#8B1525;color:#fff;font-weight:700;font-size:15px;cursor:pointer;transition:filter .15s}
+  button:hover{filter:brightness(1.08)}
+  .btn-sm{width:auto;padding:8px 14px;font-size:13px;background:#111827}
+  .err{color:#b91c1c;margin-top:12px;font-size:14px;min-height:18px}
+  .top{display:flex;justify-content:flex-end;margin-bottom:16px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:8px 0 24px}
+  .stat{background:#FDFBF7;border:1px solid #E5DEC9;border-radius:12px;padding:16px}
+  .stat b{display:block;font-size:26px;color:#8B1525;line-height:1.2}
+  .stat span{font-size:12px;color:#6b7280;text-transform:uppercase;letter-spacing:.05em}
+  h3{font-size:15px;text-transform:uppercase;letter-spacing:.05em;color:#6b7280;margin:8px 0}
+  table{width:100%;border-collapse:collapse;font-size:14px;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden}
+  th,td{text-align:left;padding:11px 14px;border-bottom:1px solid #f1f5f9}
+  th{background:#fafafa;color:#6b7280;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+  tr:last-child td{border-bottom:none}
+  .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#ecfdf5;color:#065f46;font-size:12px;font-weight:600}
 </style>
 </head>
 <body>
 <div class="card">
-  <div class="banner">eBlood — Admin Panel</div>
+  <div class="banner">
+    <img src="/logo.png" alt="eBlood">
+    <div><h1>eBlood Admin Panel</h1><p>Connecting Donors. Saving Lives.</p></div>
+  </div>
   <div class="body">
-    <div id="login">
-      <input id="email" placeholder="Admin email" style="width:260px">
-      <input id="password" type="password" placeholder="Password" style="width:200px">
+    <div id="login" class="login">
+      <div class="field"><label>Admin Email</label><input id="email" placeholder="godavid914@gmail.com"></div>
+      <div class="field"><label>Password</label><input id="password" type="password" placeholder="Enter admin password"></div>
       <button onclick="login()">Login</button>
       <div id="loginErr" class="err"></div>
     </div>
     <div id="dash" style="display:none">
-      <button onclick="logout()">Logout</button>
+      <div class="top"><button class="btn-sm" onclick="logout()">Logout</button></div>
       <div id="stats" class="grid"></div>
       <h3>Users</h3>
       <table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody id="users"></tbody></table>
@@ -41,8 +59,8 @@
 </div>
 <script>
   const B = location.origin;
-  function token(){ return localStorage.getItem('eblood_token') || ''; }
-  function setToken(t){ localStorage.setItem('eblood_token', t); }
+  const token = () => localStorage.getItem('eblood_token') || '';
+  const setToken = t => localStorage.setItem('eblood_token', t);
   async function api(path, opts={}){
     const r = await fetch(B+path, Object.assign({headers:{'Content-Type':'application/json',Authorization:'Bearer '+token()}}, opts));
     const j = await r.json().catch(()=>({}));
@@ -51,7 +69,7 @@
   }
   async function login(){
     try{
-      const r = await fetch(B+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:document.getElementById('email').value,password:document.getElementById('password').value})});
+      const r = await fetch(B+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:document.getElementById('email').value.trim(),password:document.getElementById('password').value})});
       const j = await r.json();
       if(!r.ok || !j.data) throw new Error(j.message||'Login failed');
       setToken(j.data.token); showDash();
@@ -62,14 +80,12 @@
     document.getElementById('login').style.display='none';
     document.getElementById('dash').style.display='block';
     try{
-      const s = await api('/api/admin/stats');
-      const d = s.data||s;
-      document.getElementById('stats').innerHTML = Object.entries(d).map(([k,v])=>'<div class="stat"><b>'+v+'</b>'+k+'</div>').join('');
+      const s = await api('/api/admin/stats'); const d = s.data||s;
+      document.getElementById('stats').innerHTML = Object.entries(d).map(([k,v])=>'<div class="stat"><b>'+v+'</b><span>'+k.replace(/_/g,' ')+'</span></div>').join('');
     }catch(e){ document.getElementById('err').textContent='Stats: '+e.message; }
     try{
-      const u = await api('/api/admin/users');
-      const rows = (u.data||u)||[];
-      document.getElementById('users').innerHTML = rows.map(x=>'<tr><td>'+(x.user_id??x.id)+'</td><td>'+(x.full_name||'')+'</td><td>'+(x.email||'')+'</td><td>'+(x.role_name||x.role||'')+'</td></tr>').join('');
+      const u = await api('/api/admin/users'); const rows=(u.data||u)||[];
+      document.getElementById('users').innerHTML = rows.map(x=>'<tr><td>'+(x.user_id??x.id)+'</td><td>'+(x.full_name||'')+'</td><td>'+(x.email||'')+'</td><td><span class="badge">'+(x.role_name||x.role||'')+'</span></td></tr>').join('');
     }catch(e){ document.getElementById('err').textContent='Users: '+e.message; }
   }
   if(token()) showDash();
