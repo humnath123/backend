@@ -6,7 +6,7 @@
  */
 const nodemailer = require('nodemailer');
 const pool = require('../Database/pg.js').getPool();
-const { renderEmail, FROM } = require('../Utils/emailTemplate');
+const { renderEmail, renderCertificateEmail, FROM } = require('../Utils/emailTemplate');
 
 const DAILY_LIMIT = parseInt(process.env.EMAIL_DAILY_LIMIT) || 300;
 const MAX_ATTEMPTS = 5;
@@ -34,12 +34,7 @@ function render(template, data = {}) {
     case 'donation_result':
       return { subject: 'Your eBlood donation report', ...renderEmail({ label: 'DONATION REPORT', heading: 'Your Donation Report Is Ready', message: 'Your donation report is ready. View it securely below.', button: data.link ? { href: data.link, text: 'View Report' } : null, highlight: 'Verified by eBlood medical staff', highlightKind: 'success' }) };
     case 'certificate':
-      return { subject: 'Your eBlood donation certificate', ...renderEmail({ label: 'DONOR CERTIFICATE', heading: 'Your Donation Certificate', name: data.name, message: `Certificate ${data.certificateId} has been officially issued. Download it below. Thank you for saving lives.`, details: [
-        ['Certificate No', data.certificateId],
-        ['Blood Group & Units', `${data.bloodGroup || ''} • ${data.units || 1} Unit (${data.component || 'Whole Blood'})`],
-        ['Donation Date', data.donationDate],
-        ['Verification ID', data.verificationCode || data.certificateId],
-      ], button: data.link ? { href: data.link, text: 'Download Certificate' } : null, highlight: 'Thank you for saving lives', highlightKind: 'success' }) };
+      return { subject: 'Your eBlood donation certificate', ...renderCertificateEmail(data) };
     default:
       return { subject: data.subject || 'eBlood notification', ...renderEmail({ label: 'NOTIFICATION', heading: data.heading || 'eBlood Notification', name: data.name, message: data.body || '', button: data.link ? { href: data.link, text: data.buttonText || 'View' } : null }) };
   }
@@ -76,7 +71,12 @@ async function sendNow(to, subject, html, text, attachments) {
     if (!resp.ok) throw new Error('Brevo ' + resp.status + ': ' + (await resp.text()).slice(0, 200));
     return 'BREVO';
   }
-  await smtp.sendMail({ from: FROM, to, subject, html, text, attachments });
+  const fs = require('fs');
+  const path = require('path');
+  const logoPath = path.join(__dirname, '..', 'assets', 'eblood-logo.png');
+  const atts = (attachments || []).slice();
+  if (fs.existsSync(logoPath) && !atts.some((a) => a.cid === 'eblood-logo')) atts.push({ filename: 'eblood-logo.png', path: logoPath, cid: 'eblood-logo' });
+  await smtp.sendMail({ from: FROM, to, subject, html, text, attachments: atts });
   return 'SMTP';
 }
 
