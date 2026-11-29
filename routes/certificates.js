@@ -73,107 +73,86 @@ function shortDate(d) {
 async function buildCertPdf(c) {
   const QR = require('qrcode');
   const zlib = require('zlib');
-  const esc = (s) => String(s == null ? '' : s).replace(/[^\x20-\x7E]/g, ' ').replace(/([\\()])/g, '\\$1');
+  const esc = (v) => String(v == null ? '' : v).replace(/[^\x20-\x7E]/g, ' ').replace(/([\\()])/g, '\\$1');
   const W = 842, H = 595;
-  const verifyUrl = `${process.env.BACKEND_PUBLIC_URL || 'https://backend-9x7p.onrender.com'}/api/certificates/${c.certificate_id}/download`;
-  const qr = QR.create(verifyUrl || String(c.verification_code || ''), { errorCorrectionLevel: 'M' });
+  const CRIM = '0.545 0.082 0.145', GOLD = '0.773 0.627 0.349', DARK = '0.12 0.12 0.12', IVORY = '1 0.99 0.96';
+  const qr = QR.create('Thanks for blood donation', { errorCorrectionLevel: 'M' });
   const qs = qr.modules.size;
   const raw = Buffer.alloc(qs * qs * 3);
   for (let y = 0; y < qs; y++) for (let x = 0; x < qs; x++) {
-    const on = qr.modules.get(y, x);
-    const o = (y * qs + x) * 3;
-    const v = on ? 0 : 255;
-    raw[o] = v; raw[o + 1] = v; raw[o + 2] = v;
+    const v = qr.modules.get(y, x) ? 0 : 255; const o = (y * qs + x) * 3; raw[o] = v; raw[o+1] = v; raw[o+2] = v;
   }
   const img = zlib.deflateSync(raw);
   const name = titleCase(c.donor_name);
-  const blood = c.blood_group || 'O+';
-  const comp = c.component || 'Whole Blood';
-  const units = c.units || 1;
+  const blood = c.blood_group || 'A+';
   const donDate = fullDate(c.donation_date);
-  const issDate = shortDate(c.issued_date);
-  const vcode = c.verification_code || c.qr || '';
-  const sig = (c.signatures || 'Surav, Humnath, Prashant').replace(/Humanth/g, 'Humnath');
-
-  const rect = (x, y, w, h, lw) => `${lw} 0 0 ${lw} ${x} ${y} re S`;
+  const cid = String(c.certificate_id || '');
+  const rect = (x,y,w,h,lw) => lw + ' 0 0 ' + lw + ' ' + x + ' ' + y + ' re S';
   let s = '';
-  // background (warm ivory)
-  s += '1 0.99 0.96 rg 0 0 ' + W + ' ' + H + ' re f\n';
-  // double border crimson + gold
-  s += '0.78 0.16 0.16 RG ' + rect(18, 18, W - 36, H - 36, 3) + '\n';
-  s += '0.79 0.64 0.15 RG ' + rect(24, 24, W - 48, H - 48, 1) + '\n';
-  // corner accents
-  const corner = (x, y) => `0.78 0.16 0.16 RG ${x} ${y} 24 4 re f ${x} ${y} 4 24 re f\n`;
-  s += corner(18, 18) + corner(W - 42, 18) + corner(18, H - 42) + corner(W - 42, H - 42);
-  // logo (droplet + wordmark)
-  s += '0.78 0.16 0.16 rg\n';
-  s += '0.78 0.16 0.16 RG ' + W / 2 + ' ' + (H - 70) + ' m ' + (W / 2 - 12) + ' ' + (H - 96) + ' l ' + (W / 2 + 12) + ' ' + (H - 96) + ' l f\n';
-  s += 'BT /F2 20 Tf ' + (W / 2 - 60) + ' ' + (H - 92) + ' Td (eBlood) Tj ET\n';
-  s += 'BT /F1 10 Tf ' + (W / 2 - 70) + ' ' + (H - 108) + ' Td (One Drop. One Hope. One Life.) Tj ET\n';
-  // header
-  s += 'BT /F2 26 Tf ' + (W / 2 - 190) + ' ' + (H - 150) + ' Td (CERTIFICATE OF APPRECIATION) Tj ET\n';
-  s += 'BT /F1 12 Tf ' + (W / 2 - 110) + ' ' + (H - 172) + ' Td (This certificate is proudly presented to) Tj ET\n';
-  // donor name
-  s += 'BT /F2 34 Tf ' + (W / 2 - name.length * 9) + ' ' + (H - 215) + ' Td (' + esc(name) + ') Tj ET\n';
-  s += '0.78 0.16 0.16 RG ' + (W / 2 - 140) + ' ' + (H - 225) + ' 280 2 re f\n';
-  // message
-  s += 'BT /F1 12 Tf ' + (W / 2 - 150) + ' ' + (H - 250) + ' Td (In heartfelt recognition of your life-saving blood donation and) Tj ET\n';
-  s += 'BT /F1 12 Tf ' + (W / 2 - 150) + ' ' + (H - 266) + ' Td (generous contribution to our community. Thank you for giving hope.) Tj ET\n';
-  // details grid (2 columns x 3 rows)
-  const rows = [
-    ['Certificate No', String(c.certificate_id)],
-    ['Blood Group', blood],
-    ['Component', comp],
-    ['Units Donated', units + ' Unit'],
-    ['Donation Date', donDate],
-    ['Issued Date', issDate],
-  ];
-  const gx = W / 2 - 220, gy = H - 300, cw = 220, ch = 30;
-  rows.forEach((r, i) => {
-    const col = i % 2, row = Math.floor(i / 2);
-    const x = gx + col * (cw + 20), y = gy - row * (ch + 8);
-    s += `0.9 0.9 0.9 RG ${x} ${y} ${cw} ${ch} re S\n`;
-    s += `BT /F1 10 Tf ${x + 8} ${y + 10} Td (${esc(r[0])}) Tj ET\n`;
-    s += `BT /F2 11 Tf ${x + 8} ${y + 10} Td (${esc(r[1])}) Tj ET\n`;
+  s += IVORY + ' rg 0 0 ' + W + ' ' + H + ' re f\n';
+  s += CRIM + ' RG ' + rect(16,16,W-32,H-32,3) + '\n';
+  s += GOLD + ' RG ' + rect(22,22,W-44,H-44,1) + '\n';
+  // top-left crest shield
+  const sx = 60, sy = H - 150, sw = 90, sh = 110;
+  s += CRIM + ' RG ' + GOLD + ' RG ' + rect(sx, sy, sw, sh, 2) + '\n';
+  s += CRIM + ' rg ' + sx+6 + ' ' + sy+6 + ' ' + (sw-12) + ' ' + (sh-12) + ' re f\n';
+  // blood drop in crest
+  s += '1 1 1 rg\n';
+  const dcx = sx + sw/2, dcy = sy + sh/2 + 8;
+  s += '1 1 1 RG ' + dcx + ' ' + (dcy+18) + ' m ' + (dcx-10) + ' ' + (dcy-4) + ' l ' + (dcx+10) + ' ' + (dcy-4) + ' l f\n';
+  s += '1 1 1 RG ' + dcx + ' ' + dcy + ' 12 0 360 arc f\n';
+  // medical cross
+  s += CRIM + ' rg ' + (dcx-2) + ' ' + (dcy-6) + ' 4 12 re f ' + (dcx-6) + ' ' + (dcy-2) + ' 12 4 re f\n';
+  // wordmark beside crest
+  s += 'BT /F2 22 Tf ' + (sx + sw + 16) + ' ' + (sy + sh - 40) + ' Td (eBlood) Tj ET\n';
+  s += 'BT /F1 9 Tf ' + (sx + sw + 16) + ' ' + (sy + sh - 56) + ' Td (One Drop. One Hope. One Life.) Tj ET\n';
+  // title
+  s += 'BT /F2 30 Tf ' + (W/2 - 200) + ' ' + (H - 90) + ' Td (CERTIFICATE OF APPRECIATION) Tj ET\n';
+  s += 'BT /F1 12 Tf ' + (W/2 - 60) + ' ' + (H - 112) + ' Td (PRESENTED TO) Tj ET\n';
+  s += 'BT /F2 36 Tf ' + (W/2 - name.length*10) + ' ' + (H - 155) + ' Td (' + esc(name) + ') Tj ET\n';
+  s += GOLD + ' RG ' + (W/2 - 160) + ' ' + (H - 165) + ' 320 2 re f\n';
+  s += 'BT /F2 12 Tf ' + (W/2 - 170) + ' ' + (H - 188) + ' Td (IN RECOGNITION OF YOUR GENEROUS BLOOD DONATION) Tj ET\n';
+  // details row: 3 columns with gold dividers
+  const cols = [['BLOOD GROUP', blood], ['DONATION DATE', donDate], ['CERTIFICATE ID', cid]];
+  const colW = 220, gap = 20, totalW = cols.length*colW + (cols.length-1)*gap;
+  let cx = (W - totalW)/2; const cy = H - 250;
+  cols.forEach((col, i) => {
+    s += 'BT /F1 10 Tf ' + (cx + 10) + ' ' + (cy + 24) + ' Td (' + esc(col[0]) + ') Tj ET\n';
+    s += 'BT /F2 13 Tf ' + (cx + 10) + ' ' + (cy + 6) + ' Td (' + esc(col[1]) + ') Tj ET\n';
+    if (i < cols.length - 1) s += GOLD + ' RG ' + (cx + colW + gap/2) + ' ' + (cy - 4) + ' 1 40 re f\n';
+    cx += colW + gap;
   });
-  // blood group pill (crimson) overlay note
-  // QR + verification (bottom-left)
-  const ix = 60, iy = 70, iw = 90;
-  s += `q ${iw} 0 0 ${iw} ${ix} ${iy} cm /Im1 Do Q\n`;
-  s += `BT /F1 9 Tf ${ix} ${iy - 14} Td (Scan to verify) Tj ET\n`;
-  s += `BT /F2 10 Tf ${ix} ${iy - 28} Td (${esc(vcode)}) Tj ET\n`;
-  s += `BT /F2 11 Tf ${ix} ${iy - 44} Td (STATUS: VALID) Tj ET\n`;
-  // seal (bottom-right)
-  const scx = W - 110, scy = 110;
-  s += `0.78 0.16 0.16 RG ${scx} ${scy} 30 0 360 arc S\n`;
-  s += `BT /F2 10 Tf ${scx - 40} ${scy - 4} Td (eBlood VERIFIED) Tj ET\n`;
-  // signatures
-  const names = sig.split(',').map((x) => x.trim());
-  const titles = ['Founder', 'Director', 'Medical Officer'];
-  const sw = 180, sy = 70;
-  names.slice(0, 3).forEach((n, i) => {
-    const x = 120 + i * (sw + 40);
-    s += `0.2 0.2 0.2 RG ${x} ${sy + 18} ${sw} 1 re f\n`;
-    s += `BT /F2 11 Tf ${x + 20} ${sy + 4} Td (${esc(titleCase(n))}) Tj ET\n`;
-    s += `BT /F1 9 Tf ${x + 20} ${sy - 10} Td (${esc(titles[i] || '')}) Tj ET\n`;
+  // appreciation copy
+  s += 'BT /F1 12 Tf ' + (W/2 - 190) + ' ' + (H - 300) + ' Td (Your generosity represents the true spirit of humanity. Your contribution) Tj ET\n';
+  s += 'BT /F1 12 Tf ' + (W/2 - 190) + ' ' + (H - 316) + ' Td (brings hope to patients, saves lives and strengthens our community.) Tj ET\n';
+  // QR bottom-left
+  const iw = 96, ix = 60, iy = 60;
+  s += 'q ' + iw + ' 0 0 ' + iw + ' ' + ix + ' ' + iy + ' cm /Im1 Do Q\n';
+  s += 'BT /F1 9 Tf ' + ix + ' ' + (iy - 14) + ' Td (Scan: Thanks for blood donation) Tj ET\n';
+  // signatories row
+  const sigs = [['Humnath Pokharel','CEO, e-Blood'],['Surav Bogati','CFO, e-Blood'],['Prashant Syangtan','Managing Director']];
+  const sw2 = 200, sy2 = 70;
+  sigs.forEach((sg, i) => {
+    const x = 250 + i * (sw2 + 20);
+    s += DARK + ' RG ' + x + ' ' + (sy2 + 18) + ' ' + sw2 + ' 1 re f\n';
+    s += 'BT /F2 11 Tf ' + (x + 10) + ' ' + (sy2 + 4) + ' Td (' + esc(sg[0]) + ') Tj ET\n';
+    s += 'BT /F1 9 Tf ' + (x + 10) + ' ' + (sy2 - 10) + ' Td (' + esc(sg[1]) + ') Tj ET\n';
   });
-
   const objs = [
     '<</Type/Catalog/Pages 2 0 R>>',
     '<</Type/Pages/Kids[3 0 R]/Count 1>>',
-    `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${H}]/Contents 4 0 R/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>/XObject<</Im1 7 0 R>>>>>>`,
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 ' + W + ' ' + H + ']/Contents 4 0 R/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>/XObject<</Im1 7 0 R>>>>>>',
     '<</Length ' + Buffer.byteLength(s) + '>>stream\n' + s + '\nendstream',
     '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
     '<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>',
-    `<</Type/XObject/Subtype/Image/Width ${qs}/Height ${qs}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length ${img.length}>>stream\n${img.toString('binary')}\nendstream`,
+    '<</Type/XObject/Subtype/Image/Width ' + qs + '/Height ' + qs + '/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length ' + img.length + '>>stream\n' + img.toString('binary') + '\nendstream',
   ];
-  let pdf = '%PDF-1.4\n';
-  const offsets = [0];
-  objs.forEach((o, i) => { offsets.push(Buffer.byteLength(pdf, 'binary')); pdf += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; });
+  let pdf = '%PDF-1.4\n'; const offsets = [0];
+  objs.forEach((o, i) => { offsets.push(Buffer.byteLength(pdf, 'binary')); pdf += (i+1) + ' 0 obj\n' + o + '\nendobj\n'; });
   const xref = Buffer.byteLength(pdf, 'binary');
-  pdf += 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n';
-  for (let i = 1; i <= objs.length; i++) pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
-  pdf += 'trailer<</Size ' + (objs.length + 1) + '/Root 1 0 R>>\nstartxref\n' + xref + '\n%%EOF';
+  pdf += 'xref\n0 ' + (objs.length+1) + '\n0000000000 65535 f \n';
+  for (let i=1;i<=objs.length;i++) pdf += String(offsets[i]).padStart(10,'0') + ' 00000 n \n';
+  pdf += 'trailer<</Size ' + (objs.length+1) + '/Root 1 0 R>>\nstartxref\n' + xref + '\n%%EOF';
   return Buffer.from(pdf, 'binary');
 }
 
