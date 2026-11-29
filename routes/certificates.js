@@ -97,11 +97,11 @@ async function buildCertPdf(c) {
 
   const rect = (x, y, w, h, lw) => `${lw} 0 0 ${lw} ${x} ${y} re S`;
   let s = '';
-  // background
-  s += '1 1 1 rg 0 0 ' + W + ' ' + H + ' re f\n';
-  // double border crimson + charcoal
+  // background (warm ivory)
+  s += '1 0.99 0.96 rg 0 0 ' + W + ' ' + H + ' re f\n';
+  // double border crimson + gold
   s += '0.78 0.16 0.16 RG ' + rect(18, 18, W - 36, H - 36, 3) + '\n';
-  s += '0.2 0.2 0.2 RG ' + rect(24, 24, W - 48, H - 48, 1) + '\n';
+  s += '0.79 0.64 0.15 RG ' + rect(24, 24, W - 48, H - 48, 1) + '\n';
   // corner accents
   const corner = (x, y) => `0.78 0.16 0.16 RG ${x} ${y} 24 4 re f ${x} ${y} 4 24 re f\n`;
   s += corner(18, 18) + corner(W - 42, 18) + corner(18, H - 42) + corner(W - 42, H - 42);

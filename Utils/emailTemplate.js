@@ -32,7 +32,7 @@ function highlightBox(kind, text) {
 function detailsTable(rows) {
   const clean = (rows || []).filter((r) => r && r[1] != null && r[1] !== '');
   if (!clean.length) return '';
-  const body = clean.map((r) => `<tr><td style="padding:6px 8px;color:#6b7280;font-size:14px;border-bottom:1px solid #f1f5f9;">${esc(r[0])}</td><td style="padding:6px 8px;color:#111827;font-size:14px;font-weight:600;border-bottom:1px solid #f1f5f9;">${esc(r[1])}</td></tr>`).join('');
+  const body = clean.map((r) => `<tr><td style="padding:12px 16px;color:#6b7280;font-size:13px;border-bottom:1px solid #f1f5f9;">${esc(r[0])}</td><td style="padding:12px 16px;color:#111827;font-size:14px;font-weight:700;border-bottom:1px solid #f1f5f9;">${esc(r[1])}</td></tr>`).join('');
   return `<table cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f9fafb;border-radius:8px;margin:20px 0;">${body}</table>`;
 }
 
@@ -66,10 +66,10 @@ function renderEmail(opts) {
 
   const html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#f3f5f8;">
-<table cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f3f5f8;padding:32px 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<body style="margin:0;padding:0;background:#F4F5F7;">
+<table cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#F4F5F7;padding:32px 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
 <tr><td align="center">
-<table cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;margin:0 auto;">
+<table cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;background:#ffffff;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden;margin:0 auto;box-shadow:0 1px 3px rgba(0,0,0,0.06);">
 <tr><td style="background:#c8102e;height:4px;line-height:4px;font-size:0;border-top:4px solid #c8102e;">&nbsp;</td></tr>
 <tr><td style="padding:28px 24px;border-bottom:1px solid #f1f5f9;">${logoTag()}</td></tr>
 ${bodyHtml}
