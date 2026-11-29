@@ -18,6 +18,7 @@ const BloodRequest = require('../Models/blood_requests');
 const BloodRequestHistory = require('../Models/blood_request_history');
 const User = require('../Models/users');
 const Organization = require('../Models/organizations');
+const pool = require('../Database/pg.js').getPool();
 const { auth, checkRole } = require('../Middleware/auth');
 const { generateToken, sendEmail } = require('../Utils/mailer');
 
@@ -113,14 +114,24 @@ router.get(
       const blood_group = req.query.blood_group;
       const priority = req.query.priority;
       const hospital_id = req.query.hospital_id;
-
-      // In production, would query with pagination
-      const requests = []; // placeholder
+      const where = [];
+      const params = [];
+      if (status) { params.push(status); where.push(`status = $${params.length}`); }
+      if (blood_group) { params.push(blood_group); where.push(`blood_group = $${params.length}`); }
+      if (priority) { params.push(priority); where.push(`priority = $${params.length}`); }
+      if (hospital_id) { params.push(parseInt(hospital_id)); where.push(`hospital_id = $${params.length}`); }
+      const limit = Math.min(parseInt(req.query.limit) || 50, 100);
+      const offset = parseInt(req.query.offset) || 0;
+      const r = await pool.query(
+        `SELECT * FROM blood_requests ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+        params
+      );
+      const requests = r.rows;
 
       res.json({
         status: 'success',
         code: 200,
-        data: { requests, total: 0 },
+        data: { requests, total: requests.length },
         message: 'Blood requests retrieved successfully'
       });
     } catch (err) {
