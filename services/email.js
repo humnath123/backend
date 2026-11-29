@@ -34,7 +34,12 @@ function render(template, data = {}) {
     case 'donation_result':
       return { subject: 'Your eBlood donation report', ...renderEmail({ label: 'DONATION REPORT', heading: 'Your Donation Report Is Ready', message: 'Your donation report is ready. View it securely below.', button: data.link ? { href: data.link, text: 'View Report' } : null, highlight: 'Verified by eBlood medical staff', highlightKind: 'success' }) };
     case 'certificate':
-      return { subject: 'Your eBlood donation certificate', ...renderEmail({ label: 'DONOR CERTIFICATE', heading: 'Your Donation Certificate', message: `Certificate ${data.certificateId} has been issued. Download it below.`, details: [['Certificate No', data.certificateId]], button: data.link ? { href: data.link, text: 'Download Certificate' } : null, highlight: 'Thank you for saving lives', highlightKind: 'success' }) };
+      return { subject: 'Your eBlood donation certificate', ...renderEmail({ label: 'DONOR CERTIFICATE', heading: 'Your Donation Certificate', name: data.name, message: `Certificate ${data.certificateId} has been officially issued. Download it below. Thank you for saving lives.`, details: [
+        ['Certificate No', data.certificateId],
+        ['Blood Group & Units', `${data.bloodGroup || ''} • ${data.units || 1} Unit (${data.component || 'Whole Blood'})`],
+        ['Donation Date', data.donationDate],
+        ['Verification ID', data.verificationCode || data.certificateId],
+      ], button: data.link ? { href: data.link, text: 'Download Certificate' } : null, highlight: 'Thank you for saving lives', highlightKind: 'success' }) };
     default:
       return { subject: data.subject || 'eBlood notification', ...renderEmail({ label: 'NOTIFICATION', heading: data.heading || 'eBlood Notification', name: data.name, message: data.body || '', button: data.link ? { href: data.link, text: data.buttonText || 'View' } : null }) };
   }

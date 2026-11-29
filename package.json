@@ -23,6 +23,7 @@
     "nodemailer": "^6.10.1",
     "pg": "^8.23.1",
     "puppeteer": "^25.19.0",
+    "qrcode": "^1.5.4",
     "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
