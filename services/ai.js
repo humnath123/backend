@@ -171,12 +171,15 @@ async function chatWithModel(messages, language) {
     const reply = await complete(messages, language, primary);
     return { reply, model: primary };
   } catch (err) {
-    if (!err.modelUnavailable || !fallback || fallback === primary) throw err;
+    // Fail over when the model is gone (404/410) or too slow (504 timeout,
+    // which happens with reasoning models that take 25-100s per answer).
+    const timedOut = err.status === 504;
+    if ((!err.modelUnavailable && !timedOut) || !fallback || fallback === primary) throw err;
 
-    unavailableModels.add(primary);
+    if (err.modelUnavailable) unavailableModels.add(primary);
     console.warn(
-      `AI model "${primary}" is unavailable upstream (${err.upstreamStatus}); retrying with "${fallback}". ` +
-      `Set NVIDIA_MODEL to "${fallback}" to skip this hop.`
+      `AI model "${primary}" failed (${err.modelUnavailable ? `unavailable ${err.upstreamStatus}` : 'timed out'}); ` +
+      `retrying with "${fallback}". Set NVIDIA_MODEL to "${fallback}" to skip this hop.`
     );
 
     const reply = await complete(messages, language, fallback);
