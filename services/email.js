@@ -16,7 +16,13 @@ const smtp = require('../Utils/transporter');
 function render(template, data = {}) {
   const base = { label: 'E-BLOOD', heading: 'eBlood Notification', name: data.name || '', message: data.body || '' };
   switch (template) {
-    case 'event': {
+    case 'welcome':
+      return { subject: 'Welcome to eBlood – One Drop. One Hope.', ...renderEmail({ label: 'WELCOME', heading: 'Welcome to eBlood – One Drop. One Hope.', name: data.name, message: data.message || `Welcome to eBlood!\n\nThank you for joining a community committed to saving lives.\n\nThrough eBlood, you can connect with blood donors, discover donation camps, request blood and contribute to a stronger blood donation network.\n\nEvery drop matters. Your willingness to help could give someone another chance at life.\n\nOne Drop. One Hope.\n\nThe eBlood Team.`, highlight: 'Start your journey by verifying your email.', highlightKind: 'success', button: data.verificationUrl ? { href: data.verificationUrl, text: 'Verify Email' } : null }) };
+    case 'email_verification':
+      return { subject: 'Verify Your Email - eBlood', ...renderEmail({ label: 'EMAIL VERIFICATION', heading: 'Verify Your Email Address', name: data.name, message: 'Please click the button below to verify your email address and activate your account.', button: data.verificationUrl ? { href: data.verificationUrl, text: 'Verify Email' } : null, highlight: 'This link will expire in 24 hours', highlightKind: 'success' }) };
+    case 'password_reset':
+      return { subject: 'Password Reset - eBlood', ...renderEmail({ label: 'PASSWORD RESET', heading: 'Reset Your Password', name: data.name, message: 'We received a request to reset your password. Click the button below to create a new password.', button: data.resetUrl ? { href: data.resetUrl, text: 'Reset Password' } : null, highlight: 'This link will expire in 1 hour', highlightKind: 'success' }) };
+    case 'event':
       const color = data.color || '#1976d2';
       const details = [
         ['Registered name', data.userName], ['Event', data.eventName], ['Organizer', data.organizer],
@@ -28,23 +34,115 @@ function render(template, data = {}) {
       const button = data.viewLink ? { href: data.viewLink, text: 'View Event' } : null;
       const highlight = data.feedback ? 'Feedback requested' : '';
       return { subject: data.subject, ...renderEmail({ label: data.label || 'EVENT', heading: data.eventName || 'Event Update', name: data.userName, message, details, button, highlight, highlightKind: 'success' }) };
-    }
     case 'forgot_password':
       return { subject: 'eBlood password reset code', ...renderEmail({ label: 'PASSWORD RESET', heading: 'Reset Your Password', message: `Your code is ${data.code}. It expires in 10 minutes. Ignore this email if you did not request it.`, highlight: `Code: ${data.code}`, highlightKind: 'success' }) };
     case 'donation_result':
       return { subject: 'Your eBlood donation report', ...renderEmail({ label: 'DONATION REPORT', heading: 'Your Donation Report Is Ready', message: 'Your donation report is ready. View it securely below.', button: data.link ? { href: data.link, text: 'View Report' } : null, highlight: 'Verified by eBlood medical staff', highlightKind: 'success' }) };
     case 'certificate':
       return { subject: 'Your eBlood donation certificate', ...renderCertificateEmail(data) };
+    case 'pickup_confirmed':
+      return { subject: 'eBlood – Blood Delivery Pickup Confirmed', ...renderEmail({ label: 'PICKUP CONFIRMED', heading: 'Blood Delivery Pickup Confirmed', name: data.recipientName, message: `The blood delivery for request ${data.requestId} has been picked up and is now in transit.`, details: [
+        ['Delivery ID', data.deliveryId],
+        ['Blood Request ID', data.requestId],
+        ['Blood Group', data.bloodGroup],
+        ['Component', data.component],
+        ['Quantity', `${data.quantity} unit(s)`],
+        ['Pickup Location', data.pickupLocation],
+        ['Destination', data.destination],
+        ['Pickup Date & Time', data.pickupDateTime],
+        ['Driver', data.driverName || 'Assigned'],
+        ['Current Status', data.status]
+      ], highlight: 'Delivery is in progress', highlightKind: 'success' }) };
+    case 'blood_dispatched':
+      return { subject: 'eBlood – Blood Dispatched', ...renderEmail({ label: 'BLOOD DISPATCHED', heading: 'Blood Dispatched for Delivery', name: data.recipientName, message: `The blood units for request ${data.requestId} have been dispatched from the blood bank.`, details: [
+        ['Delivery ID', data.deliveryId],
+        ['Blood Request ID', data.requestId],
+        ['Blood Group', data.bloodGroup],
+        ['Component', data.component],
+        ['Quantity', `${data.quantity} unit(s)`],
+        ['Blood Bank', data.bloodBankName],
+        ['Destination', data.destination],
+        ['Estimated Delivery', data.eta]
+      ], highlight: 'Track delivery in the app', highlightKind: 'success' }) };
+    case 'blood_delivered':
+      return { subject: 'eBlood – Blood Delivered', ...renderEmail({ label: 'BLOOD DELIVERED', heading: 'Blood Successfully Delivered', name: data.recipientName, message: `The blood delivery for request ${data.requestId} has been successfully delivered.`, details: [
+        ['Delivery ID', data.deliveryId],
+        ['Blood Request ID', data.requestId],
+        ['Blood Group', data.bloodGroup],
+        ['Component', data.component],
+        ['Quantity', `${data.quantity} unit(s)`],
+        ['Delivered To', data.destination],
+        ['Delivery Date & Time', data.deliveryDateTime],
+        ['Received By', data.receivedBy]
+      ], highlight: 'Request completed successfully', highlightKind: 'success' }) };
+    case 'request_completed':
+      return { subject: 'eBlood – Blood Request Completed', ...renderEmail({ label: 'REQUEST COMPLETED', heading: 'Blood Request Completed', name: data.recipientName, message: `Your blood request ${data.requestId} has been completed.`, details: [
+        ['Request ID', data.requestId],
+        ['Patient Name', data.patientName],
+        ['Blood Group', data.bloodGroup],
+        ['Component', data.component],
+        ['Units', `${data.quantity} unit(s)`],
+        ['Completed Date', data.completedDate]
+      ], highlight: 'Thank you for using eBlood', highlightKind: 'success' }) };
+    case 'camp_registration':
+      return { subject: 'eBlood – Camp Registration Confirmed', ...renderEmail({ label: 'CAMP REGISTRATION', heading: 'Camp Registration Confirmed', name: data.name, message: `You have successfully registered for the donation camp "${data.campTitle}".`, details: [
+        ['Camp', data.campTitle],
+        ['Date', data.campDate],
+        ['Time', data.campTime],
+        ['Venue', data.campVenue],
+        ['Registration ID', data.registrationId]
+      ], button: data.viewLink ? { href: data.viewLink, text: 'View Camp Details' } : null, highlight: 'We look forward to seeing you there!', highlightKind: 'success' }) };
+    case 'camp_reminder':
+      return { subject: 'eBlood – Donation Camp Reminder', ...renderEmail({ label: 'CAMP REMINDER', heading: 'Upcoming Donation Camp Reminder', name: data.name, message: `This is a reminder for the donation camp "${data.campTitle}" you registered for.`, details: [
+        ['Camp', data.campTitle],
+        ['Date', data.campDate],
+        ['Time', data.campTime],
+        ['Venue', data.campVenue]
+      ], button: data.viewLink ? { href: data.viewLink, text: 'View Camp Details' } : null, highlight: 'Please arrive on time and bring your ID', highlightKind: 'success' }) };
+    case 'org_approval':
+      return { subject: `eBlood – ${data.orgType} ${data.action}`, ...renderEmail({ label: data.action === 'APPROVED' ? 'APPROVAL' : 'REJECTION', heading: `${data.orgType} ${data.action}`, name: data.contactPerson, message: data.action === 'APPROVED' ? `Congratulations! Your ${data.orgType.toLowerCase()} registration has been approved. You can now log in and access all features.` : `We regret to inform you that your ${data.orgType.toLowerCase()} registration has been rejected.`, details: [
+        ['Organization', data.orgName],
+        ['Registration Number', data.regNumber],
+        ['Status', data.action],
+        ['Reason', data.reason || 'N/A']
+      ], highlight: data.action === 'APPROVED' ? 'You can now log in to your account' : 'You may resubmit with corrections', highlightKind: data.action === 'APPROVED' ? 'success' : 'error' }) };
+    case 'donor_invite':
+      return { subject: 'eBlood – Urgent Blood Donation Request', ...renderEmail({ label: 'DONOR INVITATION', heading: 'Urgent Blood Donation Request', name: data.donorName, message: `A patient urgently needs ${data.bloodGroup} ${data.component}. You have been identified as a compatible donor.`, details: [
+        ['Blood Group', data.bloodGroup],
+        ['Component', data.component],
+        ['Units Needed', data.units],
+        ['Hospital', data.hospital],
+        ['Location', data.location],
+        ['Urgency', data.urgency],
+        ['Response Deadline', data.responseDeadline]
+      ], button: data.responseLink ? { href: data.responseLink, text: 'Respond Now' } : null, highlight: 'Your donation could save a life', highlightKind: 'success' }) };
+    case 'donor_match':
+      return { subject: 'eBlood – Compatible Donor Found', ...renderEmail({ label: 'DONOR MATCH', heading: 'Compatible Donor Found', name: data.requesterName, message: `A compatible donor has been found for blood request ${data.requestId}.`, details: [
+        ['Request ID', data.requestId],
+        ['Blood Group', data.bloodGroup],
+        ['Component', data.component],
+        ['Units Needed', data.units],
+        ['Donor Name', data.donorName],
+        ['Donor Contact', data.donorContact]
+      ], highlight: 'Contact the donor to schedule donation', highlightKind: 'success' }) };
+    case 'certificate_issued':
+      return { subject: 'eBlood – Donation Certificate Issued', ...renderEmail({ label: 'CERTIFICATE', heading: 'Donation Certificate Issued', name: data.donorName, message: `Your donation certificate has been issued for your recent donation.`, details: [
+        ['Certificate ID', data.certificateId],
+        ['Blood Group', data.bloodGroup],
+        ['Component', data.component],
+        ['Units', data.units],
+        ['Donation Date', data.donationDate]
+      ], button: data.downloadLink ? { href: data.downloadLink, text: 'Download Certificate' } : null, highlight: 'Thank you for saving lives!', highlightKind: 'success' }) };
+    case 'security_alert':
+      return { subject: 'eBlood – Security Alert', ...renderEmail({ label: 'SECURITY ALERT', heading: 'Account Security Alert', name: data.name, message: data.message, details: [
+        ['Time', data.time],
+        ['IP Address', data.ip],
+        ['Location', data.location],
+        ['Device', data.device]
+      ], highlight: 'If this was not you, please secure your account immediately', highlightKind: 'error' }) };
     default:
       return { subject: data.subject || 'eBlood notification', ...renderEmail({ label: 'NOTIFICATION', heading: data.heading || 'eBlood Notification', name: data.name, message: data.body || '', button: data.link ? { href: data.link, text: data.buttonText || 'View' } : null }) };
   }
-}
-
-function logoDataUri() {
-  try {
-    const b = require('fs').readFileSync(require('path').join(__dirname, '..', 'assets', 'eblood-logo.png'));
-    return 'data:image/png;base64,' + b.toString('base64');
-  } catch { return ''; }
 }
 
 function logoDataUri() {
@@ -91,6 +189,14 @@ async function enqueue({ to, subject, template, data, essential, dedupeKey }) {
   );
 }
 
+// Send email immediately (bypass queue)
+async function sendImmediate({ to, subject, template, data }) {
+  const r = render(template, { ...data, subject, email: to });
+  const provider = await sendNow(to, r.subject, r.html, r.text);
+  await pool.query(`INSERT INTO email_log (to_email, subject, template, status, provider) VALUES ($1,$2,$3,'SENT',$4)`, [to, r.subject, template, provider]);
+  return { provider };
+}
+
 async function isUnsubscribed(email) {
   const r = await pool.query('SELECT 1 FROM email_unsubscribe WHERE email = $1', [email]);
   return r.rows.length > 0;
@@ -125,18 +231,6 @@ async function processQueue() {
   }
 }
 
-let started = false;
-function startWorker() {
-  if (started) return;
-  started = true;
-  processQueue().catch((e) => console.error('email worker error:', e.message));
-  processReminders().catch((e) => console.error('reminder worker error:', e.message));
-  setInterval(() => {
-    processQueue().catch((e) => console.error('email worker error:', e.message));
-    processReminders().catch((e) => console.error('reminder worker error:', e.message));
-  }, 15000);
-}
-
 // Send due event reminders; skip/cancel for cancelled events or registrations.
 async function processReminders() {
   const due = await pool.query(
@@ -162,4 +256,16 @@ async function processReminders() {
   }
 }
 
-module.exports = { enqueue, sendNow, processQueue, processReminders, startWorker, isUnsubscribed, render, DAILY_LIMIT };
+let started = false;
+function startWorker() {
+  if (started) return;
+  started = true;
+  processQueue().catch((e) => console.error('email worker error:', e.message));
+  processReminders().catch((e) => console.error('reminder worker error:', e.message));
+  setInterval(() => {
+    processQueue().catch((e) => console.error('email worker error:', e.message));
+    processReminders().catch((e) => console.error('reminder worker error:', e.message));
+  }, 15000);
+}
+
+module.exports = { enqueue, sendImmediate, sendNow, processQueue, processReminders, startWorker, isUnsubscribed, render, DAILY_LIMIT };
