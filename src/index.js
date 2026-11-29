@@ -175,6 +175,9 @@ initDatabase()
       console.log(`e-Blood backend running on port ${PORT}`);
       console.log(`Environment: ${process.env.NODE_ENV}`);
     });
+    server.timeout = 120000;
+    server.keepAliveTimeout = 120000;
+    server.headersTimeout = 125000;
   })
   .catch(err => {
     console.error('Failed to initialize database pool', err);

@@ -414,6 +414,7 @@ router.post(
         code: 201,
         data: {
           accessToken,
+          token: accessToken,
           refreshToken,
           user: {
             userId: user.user_id,
@@ -540,6 +541,7 @@ router.post(
         code: 200,
         data: {
           accessToken,
+          token: accessToken,
           refreshToken,
           user: {
             userId: user.user_id,
@@ -635,6 +637,7 @@ router.post(
         code: 200,
         data: {
           accessToken,
+          token: accessToken,
           refreshToken: newRefreshToken
         },
         message: 'Token refreshed successfully'
@@ -1188,6 +1191,7 @@ router.post('/google-login', async (req, res) => {
       code: 200,
       data: {
         accessToken,
+          token: accessToken,
         refreshToken,
         user: {
           userId: user.user_id,
