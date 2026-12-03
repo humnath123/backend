@@ -51,7 +51,7 @@ router.post('/ngos/register', async (req, res) => {
       const orgId = o.rows[0].id;
       for (const t of ['registration_certificate', 'pan_certificate', 'renewal_proof']) {
         const p = parseDoc((documents || []).find((x) => x.docType === t));
-        if (!p.error) await client.query(
+        if (p && !p.error) await client.query(
           `INSERT INTO org_documents (org_type, org_id, doc_type, file_name, mime, size, content_base64) VALUES ('NGO',$1,$2,$3,$4,$5,$6)`,
           [orgId, t, p.fileName, p.mime, p.size, p.buf.toString('base64')]);
       }
@@ -84,7 +84,7 @@ router.post('/ngos/:id/resubmit', auth, async (req, res) => {
        d.contact_person_position || null, d.contact_person_mobile, d.province_id, d.district_id, d.municipality_id, d.ward, d.street || null, id]);
     for (const t of ['registration_certificate', 'pan_certificate', 'renewal_proof']) {
       const p = parseDoc((documents || []).find((x) => x.docType === t));
-      if (!p.error) {
+      if (p && !p.error) {
         const ex = await pool.query('SELECT id FROM org_documents WHERE org_type=$1 AND org_id=$2 AND doc_type=$3', ['NGO', id, t]);
         if (ex.rows.length) await pool.query('UPDATE org_documents SET file_name=$1,mime=$2,size=$3,content_base64=$4 WHERE id=$5', [p.fileName, p.mime, p.size, p.buf.toString('base64'), ex.rows[0].id]);
         else await pool.query(`INSERT INTO org_documents (org_type,org_id,doc_type,file_name,mime,size,content_base64) VALUES ('NGO',$1,$2,$3,$4,$5,$6)`, [id, t, p.fileName, p.mime, p.size, p.buf.toString('base64')]);
@@ -134,7 +134,7 @@ router.post('/blood-banks/register', async (req, res) => {
       const orgId = b.rows[0].id;
       for (const t of ['licence', 'pan_or_authorization']) {
         const p = parseDoc((documents || []).find((x) => x.docType === t));
-        if (!p.error) await client.query(
+        if (p && !p.error) await client.query(
           `INSERT INTO org_documents (org_type, org_id, doc_type, file_name, mime, size, content_base64) VALUES ('BLOOD_BANK',$1,$2,$3,$4,$5,$6)`,
           [orgId, t, p.fileName, p.mime, p.size, p.buf.toString('base64')]);
       }
@@ -168,7 +168,7 @@ router.post('/blood-banks/:id/resubmit', auth, async (req, res) => {
        d.emergency_phone || null, d.incharge_name, d.incharge_mobile, d.province_id, d.district_id, d.municipality_id, d.ward, d.street || null, id]);
     for (const t of ['licence', 'pan_or_authorization']) {
       const p = parseDoc((documents || []).find((x) => x.docType === t));
-      if (!p.error) {
+      if (p && !p.error) {
         const ex = await pool.query('SELECT id FROM org_documents WHERE org_type=$1 AND org_id=$2 AND doc_type=$3', ['BLOOD_BANK', id, t]);
         if (ex.rows.length) await pool.query('UPDATE org_documents SET file_name=$1,mime=$2,size=$3,content_base64=$4 WHERE id=$5', [p.fileName, p.mime, p.size, p.buf.toString('base64'), ex.rows[0].id]);
         else await pool.query(`INSERT INTO org_documents (org_type,org_id,doc_type,file_name,mime,size,content_base64) VALUES ('BLOOD_BANK',$1,$2,$3,$4,$5,$6)`, [id, t, p.fileName, p.mime, p.size, p.buf.toString('base64')]);
@@ -364,7 +364,7 @@ router.post('/organizations/register', async (req, res) => {
          d.province_id, d.district_id, d.municipality_id, d.ward, d.street || null]);
       const orgId = o.rows[0].id;
       const p = parseDoc((documents || []).find((x) => x.docType === 'registration_certificate'));
-      if (!p.error) await client.query(
+      if (p && !p.error) await client.query(
         `INSERT INTO org_documents (org_type, org_id, doc_type, file_name, mime, size, content_base64) VALUES ('ORGANIZATION',$1,'registration_certificate',$2,$3,$4,$5)`,
         [orgId, p.fileName, p.mime, p.size, p.buf.toString('base64')]);
       await client.query('COMMIT');

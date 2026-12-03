@@ -5,7 +5,7 @@ const transporter = require('../Utils/transporter');
 const MOBILE_RE = /^9\d{9}$/;
 const LANDLINE_RE = /^0\d{7,9}$/;
 const PAN_RE = /^\d{9}$/;
-const HOSPITAL_TYPES = ['Government', 'Private', 'Community', 'Teaching'];
+const HOSPITAL_TYPES = ['Government', 'Private', 'Public', 'Community', 'Teaching'];
 
 function detectMime(buf) {
   if (buf.length > 4 && buf.slice(0, 5).toString() === '%PDF-') return 'application/pdf';
@@ -16,7 +16,8 @@ function detectMime(buf) {
 
 function parseDoc(doc) {
   // Accepts { docType, fileName, dataBase64 } (no data: prefix) or data URL
-  if (!doc || !doc.dataBase64) return { error: 'Document data missing' };
+  // Returns null if doc exists but has no data (for optional docs), or error object, or parsed result
+  if (!doc || !doc.dataBase64) return null;
   let b64 = doc.dataBase64;
   const comma = b64.indexOf(',');
   if (b64.startsWith('data:') && comma > -1) b64 = b64.slice(comma + 1);
@@ -54,9 +55,17 @@ async function validateLocation(provinceId, districtId, municipalityId, ward) {
 
 async function register(data, docs) {
   const errors = {};
+  if (!data.licence_number && data.registration_number) data.licence_number = data.registration_number;
+  if (!data.official_email && data.email) data.official_email = data.email;
+  if (!data.contact_person_mobile && data.phone) data.contact_person_mobile = data.phone;
+  if (!data.contact_person_name && data.name) data.contact_person_name = data.name;
   const required = ['name', 'type', 'licence_number', 'official_email', 'password', 'contact_person_name', 'contact_person_mobile'];
   for (const f of required) if (!data[f]) errors[f] = `${f} required`;
 
+  if (data.type) {
+    const t = String(data.type).trim();
+    data.type = HOSPITAL_TYPES.find((x) => x.toLowerCase() === t.toLowerCase()) || t;
+  }
   if (data.type && !HOSPITAL_TYPES.includes(data.type)) errors.type = 'Invalid type';
   if (data.official_email && !/^\S+@\S+\.\S+$/.test(data.official_email)) errors.official_email = 'Invalid email';
   if (data.pan && !PAN_RE.test(data.pan)) errors.pan = 'PAN must be 9 digits';
@@ -68,12 +77,22 @@ async function register(data, docs) {
 
   Object.assign(errors, await validateLocation(data.province_id, data.district_id, data.municipality_id, data.ward));
 
-  const docTypes = ['licence', 'pan'];
+  const docTypes = ['licence'];
   const parsedDocs = {};
-  for (const t of docTypes) {
-    const p = parseDoc((docs || []).find((d) => d.docType === t));
-    if (p.error) errors[`doc_${t}`] = `${t}: ${p.error}`;
-    else parsedDocs[t] = p;
+  const docsArr = docs || [];
+  const findDoc = (...types) => docsArr.find((d) => d && types.includes(d.docType));
+  const licenceDoc = findDoc('licence', 'hospital', 'verification', 'hospital_verification', 'registration_certificate', 'document');
+  const pLic = parseDoc(licenceDoc);
+  if (!pLic) errors.doc_licence = 'licence: Document data missing';
+  else if (pLic.error) errors.doc_licence = `licence: ${pLic.error}`;
+  else parsedDocs.licence = pLic;
+
+  // PAN document is optional; only validate when provided with data.
+  const panDoc = findDoc('pan', 'pan_certificate');
+  if (panDoc) {
+    const pPan = parseDoc(panDoc);
+    if (pPan && pPan.error) errors.doc_pan = `pan: ${pPan.error}`;
+    else if (pPan) parsedDocs.pan = pPan;
   }
 
   if (Object.keys(errors).length) return { errors };
@@ -103,7 +122,7 @@ async function register(data, docs) {
        data.has_blood_bank ? 1 : 0, data.open_24_hours ? 1 : 0, data.ambulance_available ? 1 : 0]
     );
     const hospitalId = h.rows[0].id;
-    for (const t of docTypes) {
+    for (const t of Object.keys(parsedDocs)) {
       const p = parsedDocs[t];
       await client.query(
         `INSERT INTO hospital_documents (hospital_id, doc_type, file_name, mime, size, content_base64)
@@ -132,10 +151,17 @@ async function resubmit(hospitalId, userId, data, docs) {
   if (data.licence_expiry && new Date(data.licence_expiry) < new Date()) errors.licence_expiry = 'Licence expired';
   Object.assign(errors, await validateLocation(data.province_id, data.district_id, data.municipality_id, data.ward));
   const parsedDocs = {};
-  for (const t of ['licence', 'pan']) {
-    const p = parseDoc((docs || []).find((d) => d.docType === t));
-    if (p.error) errors[`doc_${t}`] = `${t}: ${p.error}`;
-    else parsedDocs[t] = p;
+  const docsArr = docs || [];
+  const findDoc = (...types) => docsArr.find((d) => d && types.includes(d.docType));
+  const pLic = parseDoc(findDoc('licence', 'hospital', 'verification', 'hospital_verification', 'registration_certificate', 'document'));
+  if (!pLic) errors.doc_licence = 'licence: Document data missing';
+  else if (pLic.error) errors.doc_licence = `licence: ${pLic.error}`;
+  else parsedDocs.licence = pLic;
+  const panDoc = findDoc('pan', 'pan_certificate');
+  if (panDoc) {
+    const pPan = parseDoc(panDoc);
+    if (pPan && pPan.error) errors.doc_pan = `pan: ${pPan.error}`;
+    else if (pPan) parsedDocs.pan = pPan;
   }
   if (Object.keys(errors).length) return { errors };
 
@@ -157,7 +183,7 @@ async function resubmit(hospitalId, userId, data, docs) {
        data.ward, data.street || null, data.latitude || null, data.longitude || null,
        data.has_blood_bank ? 1 : 0, data.open_24_hours ? 1 : 0, data.ambulance_available ? 1 : 0, hospitalId]
     );
-    for (const t of ['licence', 'pan']) {
+    for (const t of Object.keys(parsedDocs)) {
       const p = parsedDocs[t];
       await client.query('UPDATE hospital_documents SET file_name=$1, mime=$2, size=$3, content_base64=$4 WHERE hospital_id=$5 AND doc_type=$6',
         [p.fileName, p.mime, p.size, p.buf.toString('base64'), hospitalId, t]);
