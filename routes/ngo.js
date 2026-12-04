@@ -182,7 +182,7 @@ router.get(
     const ngo = await resolveNgo(req);
 
     const camps = await query(
-      `SELECT c.camp_id, c.title, c.camp_date, c.status,
+      `SELECT c.camp_id, c.title, c.camp_date, c.status, c.district_id,
               t.target_donors, t.target_units,
               (SELECT COUNT(*)::int FROM camp_registrations r WHERE r.camp_id = c.camp_id) AS registrations,
               (SELECT COUNT(*)::int FROM camp_attendance a WHERE a.camp_id = c.camp_id) AS attendance

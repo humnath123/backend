@@ -588,10 +588,10 @@ async function analytics(hospitalId, days = 30) {
       [hospitalId, days]
     ),
     query(
-      `SELECT COUNT(*)::int AS total, COALESCE(SUM(units_donated), 0)::int AS units
+      `SELECT COUNT(*)::int AS total, COALESCE(SUM(units), 0)::int AS units
        FROM donation_records
-       WHERE blood_bank_org_id = (SELECT org_id FROM hospitals WHERE id = $1)
-         AND collection_date >= CURRENT_TIMESTAMP - ($2 || ' days')::interval`,
+       WHERE hospital_org_id = (SELECT org_id FROM hospitals WHERE id = $1)
+         AND donation_date >= CURRENT_TIMESTAMP - ($2 || ' days')::interval`,
       [hospitalId, days]
     ).catch(() => ({ rows: [{ total: 0, units: 0 }] })),
     query(
@@ -609,11 +609,11 @@ async function analytics(hospitalId, days = 30) {
       [hospitalId]
     ),
     query(
-      `SELECT ROUND(AVG(EXTRACT(EPOCH FROM (h.changed_at - b.created_at)) / 60)::numeric, 1) AS avg_minutes
+      `SELECT ROUND(AVG(EXTRACT(EPOCH FROM (h.change_date - b.created_at)) / 60)::numeric, 1) AS avg_minutes
        FROM blood_requests b
        JOIN blood_request_status_history h ON h.request_id = b.request_id
        WHERE b.hospital_id = $1
-         AND h.status IN ('DONOR_FOUND', 'APPROVED')
+         AND h.to_status IN ('DONOR_FOUND', 'APPROVED', 'SEARCHING_DONORS')
          AND b.created_at >= CURRENT_TIMESTAMP - ($2 || ' days')::interval`,
       [hospitalId, days]
     ).catch(() => ({ rows: [{ avg_minutes: null }] })),

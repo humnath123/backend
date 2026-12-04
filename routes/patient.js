@@ -215,7 +215,7 @@ router.get(
     const page = parsePaging(req, 30);
     const result = await Patient.listActivity(req.user.id, page);
     paged(res, result.rows.map((row) => ({
-      id: row.audit_id,
+      id: row.log_id,
       entityType: row.entity_type,
       entityId: row.entity_id,
       action: row.action,
@@ -288,7 +288,7 @@ router.get(
     const pool = require('../Database/pg.js').getPool();
     const result = await pool.query(
       `SELECT u.last_donation_date, dp.next_eligible_date,
-              (SELECT MAX(collection_date) FROM donation_records
+              (SELECT MAX(donation_date) FROM donation_records
                WHERE donor_user_id = u.user_id AND status = 'COMPLETED') AS last_collection,
               (SELECT COUNT(*)::int FROM donation_records
                WHERE donor_user_id = u.user_id AND status = 'COMPLETED') AS total_donations

@@ -137,9 +137,9 @@ async function campProgress(ngo, campId) {
     query('SELECT COUNT(*)::int AS total FROM camp_registrations WHERE camp_id = $1', [campId]).catch(() => ({ rows: [{ total: 0 }] })),
     query('SELECT COUNT(*)::int AS total FROM camp_attendance WHERE camp_id = $1', [campId]),
     query(
-      `SELECT COUNT(*)::int AS donors, COALESCE(SUM(units_donated), 0)::int AS units
+      `SELECT COUNT(*)::int AS donors, COALESCE(SUM(units), 0)::int AS units
        FROM donation_records
-       WHERE collection_date::date = (SELECT camp_date FROM donation_camps WHERE camp_id = $1)`,
+       WHERE donation_date::date = (SELECT camp_date FROM donation_camps WHERE camp_id = $1)`,
       [campId]
     ).catch(() => ({ rows: [{ donors: 0, units: 0 }] })),
   ]);
@@ -226,7 +226,7 @@ async function listCamps(ngo, { limit, offset }) {
   );
   params.push(limit, offset);
   const rows = await query(
-    `SELECT c.camp_id, c.title, c.camp_date, c.venue, c.district, c.status, c.approval_status,
+    `SELECT c.camp_id, c.title, c.camp_date, c.venue, c.district_id, c.status, c.approval_status,
             c.capacity, c.organizer_type,
             t.target_donors, t.target_units,
             (SELECT COUNT(*)::int FROM camp_registrations r WHERE r.camp_id = c.camp_id) AS registrations,
@@ -504,7 +504,7 @@ async function impactReport(orgId, { from, to }) {
   );
 
   const units = await query(
-    `SELECT COALESCE(SUM(dr.units_donated), 0)::int AS units
+    `SELECT COALESCE(SUM(dr.units), 0)::int AS units
      FROM org_participation p
      JOIN org_members m ON m.id = p.member_id
      LEFT JOIN donation_records dr ON dr.donation_id = p.donation_record_id

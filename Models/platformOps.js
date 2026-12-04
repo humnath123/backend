@@ -242,7 +242,7 @@ async function health() {
 
   const counts = await query(
     `SELECT
-       (SELECT COUNT(*)::int FROM users WHERE is_active = TRUE) AS active_users,
+       (SELECT COUNT(*)::int FROM users WHERE is_active = 1) AS active_users,
        (SELECT COUNT(*)::int FROM blood_requests WHERE status NOT IN ('FULFILLED', 'CANCELLED', 'EXPIRED')) AS open_requests,
        (SELECT COUNT(*)::int FROM support_tickets WHERE status IN ('OPEN', 'IN_PROGRESS')) AS open_tickets,
        (SELECT COUNT(*)::int FROM emergency_broadcasts WHERE status = 'ACTIVE') AS active_broadcasts`

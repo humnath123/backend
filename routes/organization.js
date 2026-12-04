@@ -25,11 +25,22 @@ router.get(
   '/profile',
   handle(async (req, res) => {
     const org = await resolveOrganization(req);
-    const row = await query(
-      `SELECT o.org_id, o.name, o.org_type, o.email, o.phone, o.address, o.verification_status
-       FROM organizations o WHERE o.org_id = $1`,
-      [org.orgId]
-    );
+
+    // Organization accounts registered through /api/organizations/register are
+    // rows in org_accounts; NGO/blood bank/hospital style organizations are rows
+    // in organizations. Read whichever one this account actually owns.
+    const row = org.source === 'ORG_ACCOUNT'
+      ? await query(
+        `SELECT a.id AS org_id, a.name, a.type AS org_type, a.official_email AS email,
+                a.phone, a.street AS address, a.status AS verification_status
+         FROM org_accounts a WHERE a.id = $1`,
+        [org.orgId]
+      )
+      : await query(
+        `SELECT o.org_id, o.name, o.org_type, o.email, o.phone, o.address, o.verification_status
+         FROM organizations o WHERE o.org_id = $1`,
+        [org.orgId]
+      );
 
     if (!row.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Organization not found.' });
     ok(res, row.rows[0], 'Organization profile retrieved');

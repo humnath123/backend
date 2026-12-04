@@ -196,8 +196,8 @@ async function createUnit(bloodBankId, userId, data) {
     if (data.donorUserId) {
       await client.query(
         `INSERT INTO donation_records
-           (request_id, donor_user_id, blood_group, component, units_donated, collection_date,
-            blood_bank_org_id, status)
+           (request_id, donor_user_id, blood_group, component, units, donation_date,
+            hospital_org_id, status)
          SELECT NULL, $1, $2, $3, 1, $4::date,
                 (SELECT org_id FROM blood_banks WHERE id = $5), 'COMPLETED'`,
         [data.donorUserId, data.bloodGroup, data.component, collectionDate, bloodBankId]
@@ -265,7 +265,7 @@ async function expiringUnits(bloodBankId, days = 7) {
   const r = await query(
     `${UNIT_SELECT}
      WHERE u.blood_bank_id = $1 AND u.status = 'AVAILABLE'
-       AND u.expiry_date <= CURRENT_DATE + $2
+       AND u.expiry_date <= CURRENT_DATE + $2::int
      ORDER BY u.expiry_date`,
     [bloodBankId, days]
   );

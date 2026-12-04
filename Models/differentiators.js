@@ -93,7 +93,7 @@ async function topMatches(requestId, limit = 20) {
 async function networkStock({ bloodGroup, component, latitude, longitude, radiusKm = 100, surplusOnly = true }) {
   const banks = await query(
     `SELECT * FROM (
-       SELECT b.id, b.name, 'BLOOD_BANK' AS kind, b.phone, b.address, b.latitude, b.longitude,
+       SELECT b.id, b.name, 'BLOOD_BANK' AS kind, b.phone, b.street AS address, b.latitude, b.longitude,
               COUNT(u.id)::int AS available_units,
               MIN(u.expiry_date) AS nearest_expiry,
               (6371 * acos(
@@ -104,7 +104,7 @@ async function networkStock({ bloodGroup, component, latitude, longitude, radius
        JOIN blood_units u ON u.blood_bank_id = b.id AND u.status = 'AVAILABLE'
        WHERE u.blood_group = $1 AND u.component = $2
          AND b.latitude IS NOT NULL AND b.longitude IS NOT NULL
-       GROUP BY b.id, b.name, b.phone, b.address, b.latitude, b.longitude
+       GROUP BY b.id, b.name, b.phone, b.street, b.latitude, b.longitude
      ) t
      WHERE distance_km <= $5
      ORDER BY distance_km`,

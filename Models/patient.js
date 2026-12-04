@@ -365,7 +365,7 @@ async function updateAppointment(userId, appointmentId, patch) {
 async function listActivity(userId, { limit, offset }) {
   const total = await query('SELECT COUNT(*)::int AS total FROM audit_logs WHERE actor_id = $1', [userId]);
   const rows = await query(
-    `SELECT audit_id, entity_type, entity_id, action, change_date, created_at, new_values
+    `SELECT log_id, entity_type, entity_id, action, change_date, created_at, new_values
      FROM audit_logs
      WHERE actor_id = $1
      ORDER BY COALESCE(created_at, change_date) DESC
@@ -428,7 +428,7 @@ async function nearbyCentres({ latitude, longitude, radiusKm = 25, limit = 20 })
 
   const banks = await query(
     `SELECT * FROM (
-       SELECT b.id, b.name, 'BLOOD_BANK' AS kind, b.phone, b.address, b.latitude, b.longitude,
+       SELECT b.id, b.name, 'BLOOD_BANK' AS kind, b.phone, b.street AS address, b.latitude, b.longitude,
               (6371 * acos(
                 cos(radians($1)) * cos(radians(b.latitude)) * cos(radians(b.longitude) - radians($2)) +
                 sin(radians($1)) * sin(radians(b.latitude))
@@ -568,9 +568,9 @@ async function setAppointmentStatus(hospitalId, appointmentId, action, { note, a
 
       const record = await client.query(
         `INSERT INTO donation_records
-           (request_id, donor_user_id, blood_group, component, units_donated,
-            collection_date, status, verified_by, verified_at)
-         VALUES (NULL, $1, $2, 'WHOLE_BLOOD', 1, CURRENT_DATE, 'COMPLETED', $3, CURRENT_TIMESTAMP)
+           (request_id, donor_user_id, blood_group, component, units,
+            donation_date, status, verified_by, verified_at)
+         VALUES (NULL, $1, $2, 'WHOLE_BLOOD', 1, CURRENT_TIMESTAMP, 'COMPLETED', $3, CURRENT_TIMESTAMP)
          RETURNING donation_id`,
         [appointment.donor_user_id, donor.rows[0].blood_group, actorId]
       );

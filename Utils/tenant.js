@@ -75,15 +75,30 @@ async function findNgo(userId) {
   return r.rows[0] || null;
 }
 
+/**
+ * Organization accounts registered through /api/organizations/register live in
+ * org_accounts, not organizations. Both shapes are supported: whichever row the
+ * user owns is the one that scopes their dashboard.
+ */
 async function findOrganization(userId) {
+  const account = await query(
+    `SELECT a.id, a.name, a.type AS org_type, a.official_email AS email, a.phone
+     FROM org_accounts a
+     WHERE a.user_id = $1
+     ORDER BY a.id
+     LIMIT 1`,
+    [userId]
+  );
+  if (account.rows.length) return { ...account.rows[0], source: 'ORG_ACCOUNT' };
+
   const r = await query(
-    `SELECT o.org_id, o.name, o.org_type, o.email, o.phone
+    `SELECT o.org_id AS id, o.name, o.org_type, o.email, o.phone
      FROM organizations o
      WHERE o.org_id = (SELECT org_id FROM users WHERE user_id = $1)
      LIMIT 1`,
     [userId]
   );
-  return r.rows[0] || null;
+  return r.rows.length ? { ...r.rows[0], source: 'ORGANIZATION' } : null;
 }
 
 /**
@@ -123,7 +138,7 @@ async function resolveOrganization(req) {
 
   const row = await findOrganization(req.user.id);
   if (!row) throw httpError(403, 'This account is not linked to an organization.');
-  return { orgId: row.org_id, name: row.name };
+  return { orgId: row.id, name: row.name, source: row.source };
 }
 
 /**

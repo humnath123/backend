@@ -420,11 +420,11 @@ router.get(
       ),
       donations: () => query(
         `SELECT dr.donation_id, dr.donor_user_id, u.full_name AS donor_name, dr.blood_group,
-                dr.component, dr.units_donated, dr.collection_date, dr.status
+                dr.component, dr.units, dr.donation_date, dr.status
          FROM donation_records dr
          LEFT JOIN users u ON u.user_id = dr.donor_user_id
-         WHERE dr.blood_bank_org_id = (SELECT org_id FROM hospitals WHERE id = $1)
-         ORDER BY dr.collection_date DESC
+         WHERE dr.hospital_org_id = (SELECT org_id FROM hospitals WHERE id = $1)
+         ORDER BY dr.donation_date DESC
          LIMIT 5000`,
         [hospital.id]
       ),
@@ -476,7 +476,7 @@ router.get(
     );
 
     const rows = await query(
-      `SELECT a.audit_id, a.entity_type, a.entity_id, a.action, a.created_at,
+      `SELECT a.log_id, a.entity_type, a.entity_id, a.action, a.created_at,
               u.full_name AS actor_name
        FROM audit_logs a
        LEFT JOIN users u ON u.user_id = a.actor_id
@@ -486,7 +486,7 @@ router.get(
       [ids, page.limit, page.offset]
     );
 
-    paged(res, rows.rows, { ...page, total: total.rows[0].total }, 'Audit logs retrieved');
+    paged(res, rows.rows.map((row) => ({ ...row, id: row.log_id })), { ...page, total: total.rows[0].total }, 'Audit logs retrieved');
   })
 );
 
