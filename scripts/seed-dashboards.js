@@ -25,6 +25,14 @@ const DOMAIN = 'eblood.test';
 const PASSWORD = 'Demo@12345';
 const EMAIL = (role) => `demo-${role}@${DOMAIN}`;
 
+/**
+ * Cleanup must only ever touch rows this script created. Any e-mail starting
+ * with "demo-" is ours; a bare @eblood.test address belongs to something else
+ * (there is an unrelated admin@eblood.test account in this database that owns
+ * promo codes, and a broad %eblood.test delete fails on its foreign keys).
+ */
+const DEMO_LIKE = `demo-%@${DOMAIN}`;
+
 const ACCOUNTS = [
   { key: 'admin', roleId: 1, name: 'Demo Admin', mobile: '9800000001' },
   { key: 'customer', roleId: 2, name: 'Demo Donor', mobile: '9800000002', bloodGroup: 'O+' },
@@ -342,27 +350,27 @@ async function cleanupDemo() {
     await client.query(
       `DELETE FROM org_members WHERE organization_id IN (
          SELECT id FROM org_accounts WHERE official_email LIKE $1)`,
-      [`%${DOMAIN}`]
+      [DEMO_LIKE]
     );
-    await client.query('DELETE FROM org_accounts WHERE official_email LIKE $1', [`%${DOMAIN}`]);
+    await client.query('DELETE FROM org_accounts WHERE official_email LIKE $1', [DEMO_LIKE]);
     await client.query(
       `DELETE FROM blood_units WHERE unit_code LIKE 'BU-DEMO-%'`
     );
     await client.query(
       `DELETE FROM hospital_inventory WHERE hospital_id IN (
          SELECT id FROM hospitals WHERE official_email LIKE $1)`,
-      [`%${DOMAIN}`]
+      [DEMO_LIKE]
     );
     await client.query(
       `DELETE FROM hospital_inventory_par WHERE hospital_id IN (
          SELECT id FROM hospitals WHERE official_email LIKE $1)`,
-      [`%${DOMAIN}`]
+      [DEMO_LIKE]
     );
-    await client.query('DELETE FROM hospitals WHERE official_email LIKE $1', [`%${DOMAIN}`]);
-    await client.query('DELETE FROM blood_banks WHERE official_email LIKE $1', [`%${DOMAIN}`]);
-    await client.query('DELETE FROM ngos WHERE official_email LIKE $1', [`%${DOMAIN}`]);
-    await client.query('DELETE FROM users WHERE email LIKE $1', [`%${DOMAIN}`]);
-    await client.query('DELETE FROM organizations WHERE email LIKE $1', [`%${DOMAIN}`]);
+    await client.query('DELETE FROM hospitals WHERE official_email LIKE $1', [DEMO_LIKE]);
+    await client.query('DELETE FROM blood_banks WHERE official_email LIKE $1', [DEMO_LIKE]);
+    await client.query('DELETE FROM ngos WHERE official_email LIKE $1', [DEMO_LIKE]);
+    await client.query('DELETE FROM users WHERE email LIKE $1', [DEMO_LIKE]);
+    await client.query('DELETE FROM organizations WHERE email LIKE $1', [DEMO_LIKE]);
 
     await client.query('COMMIT');
     console.log('Demo data removed.');
