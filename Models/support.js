@@ -105,6 +105,30 @@ async function setStatus(userId, ticketId, { status, assignedTo }) {
   return r.rows[0];
 }
 
+async function addStaffMessage(ticketId, staffUserId, body) {
+  const ticket = await query('SELECT id, status FROM support_tickets WHERE id = $1', [ticketId]);
+  if (!ticket.rows.length) throw httpError(404, 'Ticket not found.');
+  if (ticket.rows[0].status === 'CLOSED') throw httpError(409, 'This ticket is closed.');
+
+  const r = await query(
+    `INSERT INTO support_ticket_messages (ticket_id, sender_user_id, body, is_staff_reply)
+     VALUES ($1, $2, $3, TRUE)
+     RETURNING id, ticket_id, sender_user_id, body, is_staff_reply, created_at`,
+    [ticketId, staffUserId, body]
+  );
+
+  await query(
+    `UPDATE support_tickets
+     SET status = CASE WHEN status = 'OPEN' THEN 'IN_PROGRESS' ELSE status END,
+         assigned_to = COALESCE(assigned_to, $2),
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = $1`,
+    [ticketId, staffUserId]
+  );
+
+  return r.rows[0];
+}
+
 // ------------------------------------------------------------------ admin ---
 
 async function adminQueue({ limit, offset, status }) {
@@ -194,6 +218,7 @@ module.exports = {
   listTickets,
   getTicket,
   addMessage,
+  addStaffMessage,
   setStatus,
   adminQueue,
   escalate,

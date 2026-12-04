@@ -5,6 +5,7 @@ const BloodComponent = require('../Models/blood_components');
 const BloodInventory = require('../Models/blood_inventory');
 const StockMovement = require('../Models/stock_movements');
 const { auth, checkRole } = require('../Middleware/auth');
+const pool = require('../Database/pg.js').getPool();
 
 // Helper: validation error handler
 const handleValidationErrors = (req, res, next) => {
@@ -114,7 +115,7 @@ router.get(
                 expiry_date, last_updated
          FROM blood_inventory
          WHERE status = 'AVAILABLE'
-           AND expiry_date <= CURRENT_DATE + INTERVAL '$1 days'
+            AND expiry_date <= CURRENT_DATE + ($1 * INTERVAL '1 day')
            AND expiry_date > CURRENT_DATE
          ORDER BY expiry_date ASC`,
         [days]

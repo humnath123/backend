@@ -12,6 +12,7 @@
  */
 
 const ai = require('./ai');
+const aiKnowledge = require('./aiKnowledge');
 const conversations = require('../Models/ai_conversations');
 const messages = require('../Models/ai_messages');
 const { withTransaction } = require('../Utils/transaction');
@@ -293,6 +294,17 @@ async function sendMessage({ userId, conversationId = null, message, language, r
   const contextRows = await messages.recentForContext(convId, contextMessageLimit());
   let history = buildContext(contextRows, contextCharLimit());
   if (!history.length) history = [{ role: 'user', content: text }];
+
+  // Inject knowledge base context if relevant
+  const detectedIntents = aiKnowledge.detectIntents(text);
+  const knowledgeContext = await aiKnowledge.buildKnowledgeContext(text, detectedIntents, language);
+  if (knowledgeContext && knowledgeContext.contextText) {
+    // Prepend knowledge context as a system message
+    history.unshift({
+      role: 'system',
+      content: `Relevant knowledge base information:\n${knowledgeContext.contextText}\n\nUse this information to answer accurately. Still follow all safety rules.`
+    });
+  }
 
   // Phase 3: call NVIDIA, then store the answer (outside any transaction so no
   // pool connection is held for the duration of the request).

@@ -47,6 +47,50 @@ router.get(
   })
 );
 
+router.put(
+  '/profile',
+  handle(async (req, res) => {
+    const org = await resolveOrganization(req);
+    if (org.source === 'ORG_ACCOUNT') {
+      const allowed = { name: 'name', phone: 'phone', street: 'street', description: 'description', website: 'website' };
+      const fields = [];
+      const params = [];
+      Object.entries(allowed).forEach(([k, col]) => {
+        if (req.body[k] !== undefined) {
+          params.push(req.body[k]);
+          fields.push(`${col} = $${params.length}`);
+        }
+      });
+      if (!fields.length) return res.status(400).json({ status: 'error', code: 400, message: 'Nothing to update.' });
+      params.push(org.orgId);
+      const r = await query(
+        `UPDATE org_accounts SET ${fields.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = $${params.length}
+         RETURNING id AS org_id, name, type AS org_type, official_email AS email, phone, street AS address, website, description, status AS verification_status`,
+        params
+      );
+      return ok(res, r.rows[0], 'Organization profile updated');
+    }
+
+    const allowed = { name: 'name', phone: 'phone', address: 'address' };
+    const fields = [];
+    const params = [];
+    Object.entries(allowed).forEach(([k, col]) => {
+      if (req.body[k] !== undefined) {
+        params.push(req.body[k]);
+        fields.push(`${col} = $${params.length}`);
+      }
+    });
+    if (!fields.length) return res.status(400).json({ status: 'error', code: 400, message: 'Nothing to update.' });
+    params.push(org.orgId);
+    const r = await query(
+      `UPDATE organizations SET ${fields.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE org_id = $${params.length}
+       RETURNING org_id, name, org_type, email, phone, address, verification_status`,
+      params
+    );
+    ok(res, r.rows[0], 'Organization profile updated');
+  })
+);
+
 // ---------------------------------------------------------------- members ---
 
 router.get(
@@ -157,6 +201,16 @@ router.post(
 );
 
 router.get(
+  '/campaigns/:id/participants',
+  validateParams(V.idParam),
+  handle(async (req, res) => {
+    const org = await resolveOrganization(req);
+    const rows = await NgoOrg.listCampaignParticipants(org.orgId, req.validated.params.id);
+    ok(res, rows, 'Campaign participants retrieved');
+  })
+);
+
+router.get(
   '/campaigns/:id/performance',
   validateParams(V.idParam),
   handle(async (req, res) => {
@@ -254,6 +308,64 @@ router.post(
     const org = await resolveOrganization(req);
     const row = await NgoOrg.publishAnnouncement(org.orgId, req.user.id, req.body);
     ok(res, row, 'Announcement published', 201);
+  })
+);
+
+// ------------------------------------------------------------ partners -----
+
+router.get(
+  '/partners',
+  handle(async (req, res) => {
+    const org = await resolveOrganization(req);
+    ok(res, await NgoOrg.listFacilityPartners('ORGANIZATION', org.orgId), 'Partnerships retrieved');
+  })
+);
+
+router.post(
+  '/partners',
+  validateBody(V.partnerBody),
+  handle(async (req, res) => {
+    const org = await resolveOrganization(req);
+    const row = await NgoOrg.requestFacilityPartner('ORGANIZATION', org.orgId, req.user.id, req.body);
+    ok(res, row, 'Partnership requested', 201);
+  })
+);
+
+router.patch(
+  '/partners/:id',
+  validateParams(V.idParam),
+  handle(async (req, res) => {
+    const org = await resolveOrganization(req);
+    const status = req.body.status;
+    if (!['ACTIVE', 'DECLINED', 'ENDED'].includes(status)) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'status must be ACTIVE, DECLINED or ENDED.' });
+    }
+    const row = await NgoOrg.respondFacilityPartner('ORGANIZATION', org.orgId, req.validated.params.id, status);
+    ok(res, row, `Partnership ${row.status.toLowerCase()}`);
+  })
+);
+
+// ------------------------------------------------------------ certificates -
+
+router.post(
+  '/campaigns/:id/certificates',
+  validateParams(V.idParam),
+  handle(async (req, res) => {
+    const org = await resolveOrganization(req);
+    const memberIds = Array.isArray(req.body.memberIds) ? req.body.memberIds : null;
+    const issued = await NgoOrg.issueOrgCertificates(org.orgId, org.name, req.validated.params.id, req.user.id, memberIds);
+    ok(res, { issuedCount: issued.length, certificates: issued }, `${issued.length} certificate(s) issued`, 201);
+  })
+);
+
+router.get(
+  '/certificates',
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const org = await resolveOrganization(req);
+    const page = parsePaging(req, 50);
+    const result = await NgoOrg.listOrgCertificates(org.orgId, page);
+    paged(res, result.rows, { ...page, total: result.total }, 'Organization certificates retrieved');
   })
 );
 

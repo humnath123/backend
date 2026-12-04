@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { body, param, validationResult } = require('express-validator');
+const { body, param, query, validationResult } = require('express-validator');
 const User = require('../Models/users');
 const Organization = require('../Models/organizations');
 const Role = require('../Models/roles');
@@ -50,6 +50,56 @@ const handleValidationErrors = (req, res, next) => {
 
 // Helper: hash token for storage
 const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+// Helper: Google Sign-In audience (one or more client IDs, comma-separated)
+const GOOGLE_CLIENT_IDS = (process.env.GOOGLE_CLIENT_ID || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+let googleOAuthClient = null;
+function getGoogleOAuthClient() {
+  if (!googleOAuthClient && GOOGLE_CLIENT_IDS.length > 0) {
+    const { OAuth2Client } = require('google-auth-library');
+    googleOAuthClient = new OAuth2Client(GOOGLE_CLIENT_IDS[0]);
+  }
+  return googleOAuthClient;
+}
+
+// Verify a raw Google ID token (JWT issued by Google Sign-In).
+// Returns the token payload on success, or null on failure.
+async function verifyGoogleIdToken(idToken) {
+  const client = getGoogleOAuthClient();
+  if (!client) return null;
+  try {
+    const ticket = await client.verifyIdToken({
+      idToken,
+      audience: GOOGLE_CLIENT_IDS,
+    });
+    return ticket.getPayload();
+  } catch (err) {
+    console.error('Google ID token verification failed:', err.message);
+    return null;
+  }
+}
+
+// Verify a Firebase ID token and normalize it to the same shape as a Google payload.
+async function verifyFirebaseIdToken(idToken) {
+  if (!isFirebaseReady()) return null;
+  try {
+    const decoded = await getFirebaseAuth().verifyIdToken(idToken);
+    return {
+      sub: decoded.uid,
+      email: decoded.email,
+      name: decoded.name,
+      picture: decoded.picture,
+      email_verified: decoded.email_verified,
+    };
+  } catch (err) {
+    console.error('Firebase ID token verification failed:', err.message);
+    return null;
+  }
+}
 
 // @route   POST /api/auth/register-customer
 // @desc    Register a new customer (donor/receiver)
@@ -130,7 +180,7 @@ router.post(
         label: 'EMAIL VERIFICATION',
         heading: 'Verify Your Email Address',
         name: fullName,
-        message: 'Welcome to eBlood! Please click the button below to verify your email address and activate your account.',
+        message: 'Welcome to eBlood! Please click the button below to verify your email address and activate your account.\n\nYour verification token: ' + verificationToken,
         button: { href: verificationUrl, text: 'Verify Email' },
         highlight: 'This link will expire in 24 hours',
         highlightKind: 'success'
@@ -565,6 +615,452 @@ router.post(
   }
 );
 
+// Admin OTP 2FA routes
+const ADMIN_OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
+const ADMIN_OTP_MAX_ATTEMPTS = 5;
+const ADMIN_OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
+const ADMIN_TRUSTED_EMAIL = process.env.ADMIN_TRUSTED_EMAIL || 'godavid914@gmail.com';
+
+function hashOTP(otp) {
+  return crypto.createHash('sha256').update(String(otp)).digest('hex');
+}
+
+function generateOTP() {
+  // Generate cryptographically secure 6-digit OTP
+  return crypto.randomInt(100000, 999999).toString().padStart(6, '0');
+}
+
+// @route   POST /api/auth/admin/otp/send
+// @desc    Send OTP to trusted admin email after password validation
+// @access  Public (requires valid admin credentials)
+router.post(
+  '/admin/otp/send',
+  [
+    body('email').isEmail().withMessage('Valid email required'),
+    body('password').notEmpty().withMessage('Password required'),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const { email, password } = req.body;
+      const clientIp = req.ip || req.connection?.remoteAddress;
+      const userAgent = req.headers['user-agent'] || '';
+
+      // Find user by email
+      const user = await User.findByEmail(email);
+      if (!user) {
+        // Don't reveal if email exists - same response for security
+        return res.status(401).json({
+          status: 'error',
+          code: 401,
+          message: 'Invalid credentials'
+        });
+      }
+
+      // Check if account is active
+      if (!user.is_active) {
+        return res.status(403).json({
+          status: 'error',
+          code: 403,
+          message: 'Account is deactivated. Contact support.'
+        });
+      }
+
+      // Verify role is ADMIN (role_id = 1)
+      if (user.role_id !== 1) {
+        return res.status(403).json({
+          status: 'error',
+          code: 403,
+          message: 'Admin access required'
+        });
+      }
+
+      // Check if password matches
+      const isMatch = await User.validateLogin(user.user_id, password);
+      if (!isMatch) {
+        return res.status(401).json({
+          status: 'error',
+          code: 401,
+          message: 'Invalid credentials'
+        });
+      }
+
+      // Check for existing unexpired OTP (resend cooldown)
+      const existingOtp = await pool.query(
+        `SELECT otp_id, expires_at, attempts, max_attempts 
+         FROM admin_otp_codes 
+         WHERE user_id = $1 AND expires_at > CURRENT_TIMESTAMP 
+         ORDER BY created_at DESC LIMIT 1`,
+        [user.user_id]
+      );
+
+      if (existingOtp.rows.length > 0) {
+        const otpData = existingOtp.rows[0];
+        const timeSinceCreated = Date.now() - new Date(otpData.created_at).getTime();
+        
+        // Check if max attempts exceeded
+        if (otpData.attempts >= otpData.max_attempts) {
+          return res.status(429).json({
+            status: 'error',
+            code: 429,
+            message: 'Maximum OTP attempts exceeded. Please wait for OTP to expire before requesting a new one.'
+          });
+        }
+
+        // Check resend cooldown
+        if (timeSinceCreated < ADMIN_OTP_RESEND_COOLDOWN_MS) {
+          const waitSeconds = Math.ceil((ADMIN_OTP_RESEND_COOLDOWN_MS - timeSinceCreated) / 1000);
+          return res.status(429).json({
+            status: 'error',
+            code: 429,
+            message: `Please wait ${waitSeconds} seconds before requesting a new OTP.`
+          });
+        }
+      }
+
+      // Generate new OTP
+      const otp = generateOTP();
+      const otpHash = hashOTP(otp);
+      const expiresAt = new Date(Date.now() + ADMIN_OTP_EXPIRY_MS);
+
+      // Invalidate any existing OTPs for this user
+      await pool.query(
+        `UPDATE admin_otp_codes SET verified_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND verified_at IS NULL`,
+        [user.user_id]
+      );
+
+      // Store new OTP
+      await pool.query(
+        `INSERT INTO admin_otp_codes (user_id, otp_hash, expires_at, max_attempts, ip_address, user_agent)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [user.user_id, otpHash, expiresAt, ADMIN_OTP_MAX_ATTEMPTS, clientIp, userAgent]
+      );
+
+      // Send OTP email to trusted admin email
+      const emailService = require('../services/email');
+      await emailService.sendImmediate({
+        to: ADMIN_TRUSTED_EMAIL,
+        template: 'admin_otp',
+        data: {
+          name: user.full_name,
+          code: otp,
+          time: new Date().toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' }),
+          ip: clientIp
+        }
+      });
+
+      // Also send to admin's registered email (for convenience)
+      if (user.email !== ADMIN_TRUSTED_EMAIL) {
+        await emailService.sendImmediate({
+          to: user.email,
+          template: 'admin_otp',
+          data: {
+            name: user.full_name,
+            code: otp,
+            time: new Date().toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' }),
+            ip: clientIp
+          }
+        });
+      }
+
+      // Return success (don't expose OTP in response)
+      res.json({
+        status: 'success',
+        code: 200,
+        data: {
+          message: 'OTP sent to registered email',
+          expiresIn: 300, // 5 minutes in seconds
+          emailSent: true
+        },
+        message: 'OTP sent successfully. Please check your email.'
+      });
+
+    } catch (err) {
+      console.error('Admin OTP send error:', err);
+      res.status(500).json({
+        status: 'error',
+        code: 500,
+        message: 'Server error sending OTP'
+      });
+    }
+  }
+);
+
+// @route   POST /api/auth/admin/otp/verify
+// @desc    Verify OTP and issue admin tokens
+// @access  Public
+router.post(
+  '/admin/otp/verify',
+  [
+    body('email').isEmail().withMessage('Valid email required'),
+    body('otp').isLength({ min: 6, max: 6 }).isNumeric().withMessage('Valid 6-digit OTP required'),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const { email, otp } = req.body;
+      const clientIp = req.ip || req.connection?.remoteAddress;
+
+      // Find user by email
+      const user = await User.findByEmail(email);
+      if (!user) {
+        return res.status(401).json({
+          status: 'error',
+          code: 401,
+          message: 'Invalid credentials'
+        });
+      }
+
+      // Verify role is ADMIN
+      if (user.role_id !== 1) {
+        return res.status(403).json({
+          status: 'error',
+          code: 403,
+          message: 'Admin access required'
+        });
+      }
+
+      // Check if account is active
+      if (!user.is_active) {
+        return res.status(403).json({
+          status: 'error',
+          code: 403,
+          message: 'Account is deactivated. Contact support.'
+        });
+      }
+
+      // Find latest unexpired, unverified OTP
+      const otpResult = await pool.query(
+        `SELECT otp_id, otp_hash, attempts, max_attempts, expires_at
+         FROM admin_otp_codes
+         WHERE user_id = $1 AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+         ORDER BY created_at DESC LIMIT 1`,
+        [user.user_id]
+      );
+
+      if (otpResult.rows.length === 0) {
+        return res.status(400).json({
+          status: 'error',
+          code: 400,
+          message: 'No valid OTP found. Please request a new OTP.'
+        });
+      }
+
+      const otpData = otpResult.rows[0];
+
+      // Check attempts
+      if (otpData.attempts >= otpData.max_attempts) {
+        // Invalidate OTP
+        await pool.query(
+          `UPDATE admin_otp_codes SET verified_at = CURRENT_TIMESTAMP WHERE otp_id = $1`,
+          [otpData.otp_id]
+        );
+        return res.status(429).json({
+          status: 'error',
+          code: 429,
+          message: 'Maximum verification attempts exceeded. Please request a new OTP.'
+        });
+      }
+
+      // Verify OTP
+      const otpHash = hashOTP(otp);
+      const isValid = otpHash === otpData.otp_hash;
+
+      // Increment attempts
+      await pool.query(
+        `UPDATE admin_otp_codes SET attempts = attempts + 1 WHERE otp_id = $1`,
+        [otpData.otp_id]
+      );
+
+      if (!isValid) {
+        const remainingAttempts = otpData.max_attempts - otpData.attempts - 1;
+        return res.status(401).json({
+          status: 'error',
+          code: 401,
+          message: `Invalid OTP. ${remainingAttempts} attempts remaining.`
+        });
+      }
+
+      // OTP verified successfully - mark as verified
+      await pool.query(
+        `UPDATE admin_otp_codes SET verified_at = CURRENT_TIMESTAMP WHERE otp_id = $1`,
+        [otpData.otp_id]
+      );
+
+      // Update user's last OTP verified timestamp
+      await pool.query(
+        `UPDATE users SET last_otp_verified = CURRENT_TIMESTAMP WHERE user_id = $1`,
+        [user.user_id]
+      );
+
+      // Generate tokens
+      const Role = require('../Models/roles');
+      const role = await Role.getById(user.role_id);
+      
+      const accessToken = generateAccessToken(user.user_id, user.role_id, user.org_id, user.token_version || 0);
+      const refreshToken = generateRefreshToken(user.user_id, user.token_version || 0);
+
+      // Store refresh token
+      const refreshTokenHash = hashToken(refreshToken);
+      await pool.query(
+        `INSERT INTO refresh_tokens (user_id, token_hash, expires_at, user_agent, ip_address) VALUES ($1, $2, $3, $4, $5)`,
+        [user.user_id, refreshTokenHash, new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), req.headers['user-agent'] || '', clientIp]
+      );
+
+      // Update last login
+      await User.updateLastLogin(user.user_id);
+
+      // Log successful admin login with 2FA
+      await pool.query(
+        `INSERT INTO audit_logs (action, entity_type, entity_id, changed_by, new_values, ip_address, severity)
+         VALUES ('ADMIN_LOGIN_2FA', 'USER', $1, $1, $2, $3, 'INFO')`,
+        [user.user_id, JSON.stringify({ method: 'EMAIL_OTP', trustedEmail: ADMIN_TRUSTED_EMAIL }), clientIp]
+      );
+
+      res.json({
+        status: 'success',
+        code: 200,
+        data: {
+          accessToken,
+          token: accessToken,
+          refreshToken,
+          user: {
+            userId: user.user_id,
+            fullName: user.full_name,
+            email: user.email,
+            role: role?.role_name || 'ADMIN',
+            isEmailVerified: user.is_email_verified
+          }
+        },
+        message: 'Admin login successful'
+      });
+
+    } catch (err) {
+      console.error('Admin OTP verify error:', err);
+      res.status(500).json({
+        status: 'error',
+        code: 500,
+        message: 'Server error verifying OTP'
+      });
+    }
+  }
+);
+
+// @route   POST /api/auth/admin/otp/resend
+// @desc    Resend OTP (with cooldown)
+// @access  Public
+router.post(
+  '/admin/otp/resend',
+  [
+    body('email').isEmail().withMessage('Valid email required'),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    // Reuse the send logic but skip password check (for resend after initial send)
+    // For security, we still require the email to exist and be admin
+    try {
+      const { email } = req.body;
+      const clientIp = req.ip || req.connection?.remoteAddress;
+      const userAgent = req.headers['user-agent'] || '';
+
+      const user = await User.findByEmail(email);
+      if (!user || user.role_id !== 1 || !user.is_active) {
+        // Generic response for security
+        return res.json({
+          status: 'success',
+          code: 200,
+          message: 'If the account exists and is an admin, OTP has been resent.'
+        });
+      }
+
+      // Check existing OTP for cooldown
+      const existingOtp = await pool.query(
+        `SELECT otp_id, expires_at, attempts, max_attempts, created_at
+         FROM admin_otp_codes 
+         WHERE user_id = $1 AND expires_at > CURRENT_TIMESTAMP 
+         ORDER BY created_at DESC LIMIT 1`,
+        [user.user_id]
+      );
+
+      if (existingOtp.rows.length > 0) {
+        const otpData = existingOtp.rows[0];
+        const timeSinceCreated = Date.now() - new Date(otpData.created_at).getTime();
+        
+        if (timeSinceCreated < ADMIN_OTP_RESEND_COOLDOWN_MS) {
+          const waitSeconds = Math.ceil((ADMIN_OTP_RESEND_COOLDOWN_MS - timeSinceCreated) / 1000);
+          return res.status(429).json({
+            status: 'error',
+            code: 429,
+            message: `Please wait ${waitSeconds} seconds before requesting a new OTP.`
+          });
+        }
+      }
+
+      // Generate new OTP
+      const otp = generateOTP();
+      const otpHash = hashOTP(otp);
+      const expiresAt = new Date(Date.now() + ADMIN_OTP_EXPIRY_MS);
+
+      // Invalidate old OTPs
+      await pool.query(
+        `UPDATE admin_otp_codes SET verified_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND verified_at IS NULL`,
+        [user.user_id]
+      );
+
+      // Store new OTP
+      await pool.query(
+        `INSERT INTO admin_otp_codes (user_id, otp_hash, expires_at, max_attempts, ip_address, user_agent)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [user.user_id, otpHash, expiresAt, ADMIN_OTP_MAX_ATTEMPTS, clientIp, userAgent]
+      );
+
+      // Send OTP email
+      const emailService = require('../services/email');
+      await emailService.sendImmediate({
+        to: ADMIN_TRUSTED_EMAIL,
+        template: 'admin_otp',
+        data: {
+          name: user.full_name,
+          code: otp,
+          time: new Date().toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' }),
+          ip: clientIp
+        }
+      });
+
+      if (user.email !== ADMIN_TRUSTED_EMAIL) {
+        await emailService.sendImmediate({
+          to: user.email,
+          template: 'admin_otp',
+          data: {
+            name: user.full_name,
+            code: otp,
+            time: new Date().toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' }),
+            ip: clientIp
+          }
+        });
+      }
+
+      res.json({
+        status: 'success',
+        code: 200,
+        data: {
+          message: 'OTP resent to registered email',
+          expiresIn: 300
+        },
+        message: 'OTP resent successfully'
+      });
+
+    } catch (err) {
+      console.error('Admin OTP resend error:', err);
+      res.status(500).json({
+        status: 'error',
+        code: 500,
+        message: 'Server error resending OTP'
+      });
+    }
+  }
+);
+
 // @route   POST /api/auth/refresh
 // @desc    Refresh access token using refresh token
 // @access  Public
@@ -914,6 +1410,70 @@ router.post(
   }
 );
 
+// @route   GET /api/auth/verify-email
+// @desc    Verify email with token via GET (for clicking link in email)
+// @access  Public
+router.get(
+  '/verify-email',
+  [
+    query('token').notEmpty().withMessage('Verification token required'),
+    query('userId').isInt().withMessage('Valid user ID required'),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const { token, userId } = req.query;
+      const tokenHash = hashToken(token);
+
+      // Find valid token
+      const result = await pool.query(
+        `SELECT * FROM email_verification_tokens WHERE user_id = $1 AND token_hash = $2 AND used = 0 AND expires_at > CURRENT_TIMESTAMP`,
+        [userId, tokenHash]
+      );
+
+      if (result.rows.length === 0) {
+        return res.send(`<!DOCTYPE html>
+<html><head><title>Email Verification Failed</title></head>
+<body style="font-family:sans-serif;text-align:center;padding:50px;background:#f3f4f6;">
+<div style="max-width:400px;margin:0 auto;background:#ffffff;padding:32px;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,0.1);">
+<h2 style="color:#dc2626;">Verification Failed</h2>
+<p style="color:#4b5563;">Invalid or expired verification token. Please request a new verification email.</p>
+</div></body></html>`);
+      }
+
+      // Update user email verification status
+      await User.updateEmailVerification(userId, 1);
+
+      // Mark token as used
+      await pool.query(
+        `UPDATE email_verification_tokens SET used = 1, used_at = CURRENT_TIMESTAMP WHERE token_id = $1`,
+        [result.rows[0].token_id]
+      );
+
+      const user = await User.findById(userId);
+
+      res.send(`<!DOCTYPE html>
+<html><head><title>Email Verified</title></head>
+<body style="font-family:sans-serif;text-align:center;padding:50px;background:#f0fdf4;">
+<div style="max-width:400px;margin:0 auto;background:#ffffff;padding:32px;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,0.1);">
+<h2 style="color:#16a34a;">Email Verified Successfully!</h2>
+<p style="color:#4b5563;">Welcome, ${user.full_name || 'User'}! Your email address has been verified. You can now log in to your account.</p>
+<a href="${process.env.APP_BASE_URL}/login" style="display:inline-block;margin-top:16px;background:#c8102e;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:6px;font-weight:600;">Go to Login</a>
+</div></body></html>`);
+
+    } catch (err) {
+      console.error('Email verification GET error:', err);
+      res.status(500).send(`<!DOCTYPE html>
+<html><head><title>Verification Error</title></head>
+<body style="font-family:sans-serif;text-align:center;padding:50px;background:#f3f4f6;">
+<div style="max-width:400px;margin:0 auto;background:#ffffff;padding:32px;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,0.1);">
+<h2 style="color:#dc2626;">Server Error</h2>
+<p style="color:#4b5563;">Something went wrong during verification. Please try again later.</p>
+</div></body></html>`);
+    }
+  }
+);
+
 // @route   POST /api/auth/resend-verification
 // @desc    Resend email verification token
 // @access  Private
@@ -961,7 +1521,7 @@ router.post(
         label: 'EMAIL VERIFICATION',
         heading: 'Verify Your Email Address',
         name: user.full_name,
-        message: 'Please click the button below to verify your email address and activate your account.',
+        message: 'Please click the button below to verify your email address and activate your account.\n\nYour verification token: ' + verificationToken,
         button: { href: verificationUrl, text: 'Verify Email' },
         highlight: 'This link will expire in 24 hours',
         highlightKind: 'success'
@@ -994,46 +1554,56 @@ router.post(
 );
 
 // @route   POST /api/auth/google-login
-// @desc    Login with Google via Firebase ID token
+// @desc    Login with Google by verifying a Google/Firebase ID token
 // @access  Public
 router.post('/google-login', async (req, res) => {
   try {
-    const { idToken, role = 'CUSTOMER' } = req.body || {};
+    const { idToken } = req.body || {};
+    // Self-service Google sign-in may only create a CUSTOMER. Privileged roles
+    // are provisioned through their own registration + admin-approval flows,
+    // never by naming a role in the request body (that allowed ADMIN creation).
+    const role = 'CUSTOMER';
 
     if (!idToken) {
       return res.status(400).json({
         status: 'error',
         code: 400,
-        message: 'Firebase ID token is required'
+        message: 'Google ID token is required'
       });
     }
 
-    if (!isFirebaseReady()) {
+    // Google Sign-In must be verifiable either via a configured Google client ID
+    // or via Firebase Auth. If neither is available the endpoint cannot function.
+    if (GOOGLE_CLIENT_IDS.length === 0 && !isFirebaseReady()) {
       return res.status(503).json({
         status: 'error',
         code: 503,
-        message: 'Firebase authentication not configured on server'
+        message: 'Google authentication not configured on server'
       });
     }
 
-    // Verify Firebase ID token
-    let decodedToken;
-    try {
-      decodedToken = await getFirebaseAuth().verifyIdToken(idToken);
-    } catch (err) {
-      console.error('Firebase ID token verification failed:', err.message);
+    // Verify the ID token: prefer a raw Google ID token, fall back to Firebase.
+    let payload = null;
+    if (GOOGLE_CLIENT_IDS.length > 0) {
+      payload = await verifyGoogleIdToken(idToken);
+    }
+    if (!payload) {
+      payload = await verifyFirebaseIdToken(idToken);
+    }
+
+    if (!payload) {
       return res.status(401).json({
         status: 'error',
         code: 401,
-        message: 'Invalid Firebase ID token'
+        message: 'Invalid Google ID token'
       });
     }
 
-    const firebaseUid = decodedToken.uid;
-    const email = decodedToken.email;
-    const name = decodedToken.name || decodedToken.email?.split('@')[0] || 'Google User';
-    const emailVerified = decodedToken.email_verified ? 1 : 0;
-    const picture = decodedToken.picture || null;
+    const firebaseUid = payload.sub;
+    const email = payload.email;
+    const name = payload.name || payload.email?.split('@')[0] || 'Google User';
+    const emailVerified = payload.email_verified ? 1 : 0;
+    const picture = payload.picture || null;
 
     if (!email) {
       return res.status(400).json({
@@ -1061,13 +1631,19 @@ router.post('/google-login', async (req, res) => {
       // Check if user exists by email (but different provider)
       const existingByEmail = await User.findByEmail(email);
       if (existingByEmail) {
-        // Account exists with different provider - link if it's a local account without password
-        if (existingByEmail.provider === 'local' && !existingByEmail.password_hash) {
-          // Link the Firebase account
+        // Account exists with a different provider. Link only passwordless accounts
+        // (local or google) so a user can move between Firebase and raw Google Sign-In.
+        if (!existingByEmail.password_hash && existingByEmail.provider !== 'google') {
+          // Link the Google account to the existing passwordless account
           await User.linkFirebaseAccount(existingByEmail.user_id, firebaseUid, 'google');
           user = await User.findById(existingByEmail.user_id);
+        } else if (existingByEmail.provider === 'google' && !existingByEmail.password_hash) {
+          // Already a Google account (e.g. created via Firebase) - accept the new token
+          // and keep the existing firebase_uid mapping.
+          user = existingByEmail;
+          await User.updateLastLogin(user.user_id);
         } else {
-          // Account exists with password - don't allow linking without password verification
+          // Account exists with a password - don't allow linking without password verification
           return res.status(409).json({
             status: 'error',
             code: 409,
@@ -1355,3 +1931,6 @@ router.get(
 );
 
 module.exports = router;
+module.exports.verifyGoogleIdToken = verifyGoogleIdToken;
+module.exports.verifyFirebaseIdToken = verifyFirebaseIdToken;
+module.exports.GOOGLE_CLIENT_IDS = GOOGLE_CLIENT_IDS;

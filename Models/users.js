@@ -316,15 +316,16 @@ async function updateGps(userId, lat, lng) {
 }
 
 /**
- * Deactivate user account
+ * Deactivate user account (suspend)
  * @param {number} userId 
  * @param {number} deactivatedBy 
+ * @param {string} reason 
  */
-async function deactivateUser(userId, deactivatedBy) {
+async function deactivateUser(userId, deactivatedBy, reason = null) {
   try {
     await pool.query(
-      `UPDATE users SET is_active = 0, deactivated_at = CURRENT_TIMESTAMP, deactivated_by = $1, token_version = token_version + 1 WHERE user_id = $2`,
-      [deactivatedBy, userId]
+      `UPDATE users SET is_active = 0, suspended_at = CURRENT_TIMESTAMP, suspended_by = $1, suspension_reason = $2, token_version = token_version + 1 WHERE user_id = $3`,
+      [deactivatedBy, reason, userId]
     );
   } catch (err) {
     console.error('Error deactivating user:', err);
@@ -339,7 +340,7 @@ async function deactivateUser(userId, deactivatedBy) {
 async function reactivateUser(userId) {
   try {
     await pool.query(
-      `UPDATE users SET is_active = 1, deactivated_at = NULL, deactivated_by = NULL, updated_at = CURRENT_TIMESTAMP WHERE user_id = $1`,
+      `UPDATE users SET is_active = 1, suspended_at = NULL, suspended_by = NULL, suspension_reason = NULL, updated_at = CURRENT_TIMESTAMP WHERE user_id = $1`,
       [userId]
     );
   } catch (err) {
@@ -402,7 +403,7 @@ async function findAvailableDonors(bloodGroup, options = {}) {
   try {
     const { latitude, longitude, maxDistanceKm = 10, limit = 50 } = options;
     
-    let sql = `
+    let inner = `
       SELECT u.user_id, u.full_name, u.email, u.mobile, u.blood_group,
              u.district, u.available_to_donate, u.last_donation_date,
              u.gps_lat, u.gps_lng,
@@ -422,25 +423,76 @@ async function findAvailableDonors(bloodGroup, options = {}) {
     let paramIndex = 3;
     
     if (bloodGroup) {
-      sql += ` AND u.blood_group = $${paramIndex}`;
+      inner += ` AND u.blood_group = $${paramIndex}`;
       params.push(bloodGroup);
       paramIndex++;
     }
     
     // Filter by next eligible donation date (56 days for whole blood)
-    sql += ` AND (u.last_donation_date IS NULL OR u.last_donation_date <= CURRENT_DATE - INTERVAL '56 days')`;
+    inner += ` AND (u.last_donation_date IS NULL OR u.last_donation_date <= CURRENT_DATE - INTERVAL '56 days')`;
     
-    sql += ` HAVING distance_km <= $${paramIndex}`;
-    params.push(maxDistanceKm);
-    paramIndex++;
-    
-    sql += ` ORDER BY distance_km ASC LIMIT $${paramIndex}`;
-    params.push(limit);
+    // distance_km is a computed column: PostgreSQL does not accept a SELECT
+    // alias in WHERE/HAVING, so the radius filter wraps the inner query.
+    params.push(maxDistanceKm, limit);
+    const sql = `
+      SELECT * FROM (${inner}) candidates
+      WHERE distance_km <= $${paramIndex}
+      ORDER BY distance_km ASC
+      LIMIT $${paramIndex + 1}
+    `;
     
     const result = await pool.query(sql, params);
     return result.rows || [];
   } catch (err) {
     console.error('Error finding available donors:', err);
+    throw err;
+  }
+}
+
+/**
+ * Log admin action to audit_logs
+ * @param {number} actorId - Admin user ID
+ * @param {string} action - Action performed
+ * @param {string} entityType - Type of entity (e.g., 'USER')
+ * @param {number} entityId - Entity ID
+ * @param {Object} oldValues - Previous values
+ * @param {Object} newValues - New values
+ * @param {string} ipAddress - Request IP
+ */
+async function logAdminAction(actorId, action, entityType, entityId, oldValues, newValues, ipAddress = null) {
+  try {
+    await pool.query(
+      `INSERT INTO audit_logs (action, entity_type, entity_id, changed_by, old_values, new_values, ip_address, severity)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'INFO')`,
+      [action, entityType, entityId, actorId, JSON.stringify(oldValues), JSON.stringify(newValues), ipAddress]
+    );
+  } catch (err) {
+    console.error('Error logging admin action:', err);
+  }
+}
+
+/**
+ * Get user with suspension details
+ * @param {number} userId 
+ * @returns {Object} User object with suspension info
+ */
+async function findByIdWithSuspension(userId) {
+  try {
+    const result = await pool.query(
+      `SELECT user_id, org_id, full_name, email, mobile, password_hash,
+               date_of_birth, blood_group, province, district, municipality, ward,
+               gender, photo_url, GPS, gps_lat, gps_lng, role_id, is_email_verified, address,
+               last_donation_date, available_to_donate, token_version, firebase_uid, provider, is_active,
+               suspended_at, suspended_by, suspension_reason,
+               last_login, created_at, updated_at
+        FROM users WHERE user_id = $1`,
+      [userId]
+    );
+    
+    if (result.rows.length === 0) return null;
+    return normalizeRow(result.rows[0]);
+  } catch (err) {
+    console.error('Error finding user by ID:', err);
     throw err;
   }
 }
@@ -460,5 +512,7 @@ module.exports = {
   deactivateUser,
   reactivateUser,
   updateProfile,
-  findAvailableDonors
+  findAvailableDonors,
+  logAdminAction,
+  findByIdWithSuspension
 };

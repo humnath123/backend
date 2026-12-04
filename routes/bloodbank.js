@@ -41,6 +41,47 @@ router.get(
   })
 );
 
+router.put(
+  '/profile',
+  handle(async (req, res) => {
+    const bank = await resolveBloodBank(req);
+    const allowed = {
+      name: 'name',
+      phone: 'phone',
+      emergencyPhone: 'emergency_phone',
+      street: 'street',
+      openingHours: 'opening_hours',
+      open24Hours: 'open_24_hours',
+      storageCapacity: 'storage_capacity',
+      deliveryAvailable: 'delivery_available',
+      latitude: 'latitude',
+      longitude: 'longitude',
+    };
+
+    const fields = [];
+    const params = [];
+    Object.entries(allowed).forEach(([key, col]) => {
+      if (req.body[key] !== undefined) {
+        const val = ['open24Hours', 'deliveryAvailable'].includes(key) ? (req.body[key] ? 1 : 0) : req.body[key];
+        params.push(val);
+        fields.push(`${col} = $${params.length}`);
+      }
+    });
+
+    if (!fields.length) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Nothing to update.' });
+    }
+
+    params.push(bank.id);
+    const row = await query(
+      `UPDATE blood_banks SET ${fields.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = $${params.length}
+       RETURNING id, name, phone, emergency_phone, street, opening_hours, open_24_hours, storage_capacity, delivery_available, latitude, longitude`,
+      params
+    );
+    ok(res, row.rows[0], 'Blood bank profile updated');
+  })
+);
+
 // ------------------------------------------------------------------ units ---
 
 router.get(
@@ -318,6 +359,109 @@ router.get(
 
     const shortages = await shortageForStock({ available, horizonDays: horizon });
     ok(res, { horizonDays: horizon, availableByGroup: available, shortages }, 'Shortage forecast generated');
+  })
+);
+
+// -------------------------------------------------------- issue & dispatch ---
+
+router.get(
+  '/issues',
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const bank = await resolveBloodBank(req);
+    const page = parsePaging(req);
+    const result = await BloodBank.listIssues(bank.id, page);
+    paged(res, result.rows, { ...page, total: result.total }, 'Blood issue and dispatch records retrieved');
+  })
+);
+
+router.post(
+  '/issues',
+  validateBody(V.bbIssueBody),
+  handle(async (req, res) => {
+    const bank = await resolveBloodBank(req);
+    const row = await BloodBank.issueUnit(bank.id, req.user.id, req.body);
+    ok(res, row, 'Blood unit issued and dispatched', 201);
+  })
+);
+
+router.post(
+  '/units/expire-overdue',
+  handle(async (req, res) => {
+    const bank = await resolveBloodBank(req);
+    const result = await BloodBank.expireOverdueUnits(bank.id, req.user.id);
+    ok(res, result, `${result.expiredCount} overdue unit(s) marked expired`);
+  })
+);
+
+// ---------------------------------------------------- supply fulfillment ----
+
+router.post(
+  '/supply-requests/:id/fulfill',
+  validateParams(V.idParam),
+  handle(async (req, res) => {
+    const bank = await resolveBloodBank(req);
+    const requestId = req.validated.params.id;
+    const reqRes = await query('SELECT request_id, blood_group, component, units_requested FROM blood_requests WHERE request_id = $1', [requestId]);
+    if (!reqRes.rows.length) {
+      return res.status(404).json({ status: 'error', code: 404, message: 'Supply request not found.' });
+    }
+    const r = reqRes.rows[0];
+    const units = parseInt(req.body.units, 10) || r.units_requested;
+    const componentMap = { 'Whole Blood': 'WHOLE_BLOOD', PRBC: 'RBC', Platelets: 'PLATELETS', FFP: 'PLASMA' };
+    const component = componentMap[r.component] || r.component;
+    const reservation = await BloodBank.createReservation(bank.id, req.user.id, {
+      requestId,
+      bloodGroup: r.blood_group,
+      component,
+      units,
+      expiresInHours: parseInt(req.body.expiresInHours, 10) || 24,
+    });
+    ok(res, reservation, 'Supply request reserved from blood bank inventory', 201);
+  })
+);
+
+// ------------------------------------------------------------ donor mgmt ----
+
+router.get(
+  '/donors',
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const bank = await resolveBloodBank(req);
+    const page = parsePaging(req, 50);
+    const result = await BloodBank.listDonors(bank.id, {
+      ...page,
+      search: req.query.search,
+      bloodGroup: req.query.bloodGroup,
+    });
+    paged(res, result.rows, { ...page, total: result.total }, 'Donors retrieved');
+  })
+);
+
+router.patch(
+  '/donors/:userId/screening',
+  validateBody(V.donorScreeningBody),
+  handle(async (req, res) => {
+    await resolveBloodBank(req);
+    const userId = parseInt(req.params.userId, 10);
+    if (!Number.isInteger(userId) || userId < 1) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Invalid donor user id.' });
+    }
+    const row = await BloodBank.updateDonorScreening(userId, req.user.id, req.body);
+    ok(res, row, 'Donor screening updated');
+  })
+);
+
+// --------------------------------------------------------- collection camps -
+
+router.get(
+  '/camps',
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const bank = await resolveBloodBank(req);
+    const page = parsePaging(req);
+    const result = await BloodBank.listCamps(bank.id, page);
+    paged(res, result.rows, { ...page, total: result.total }, 'Blood bank collection camps retrieved');
   })
 );
 

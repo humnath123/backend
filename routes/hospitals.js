@@ -81,19 +81,32 @@ router.post(
         });
       }
 
-      // For now, create a minimal response (production would create org with PENDING status)
-      res.status(201).json({
-        status: 'success',
-        code: 201,
-        data: {
-          message: 'Hospital registration submitted successfully. Please wait for admin approval.',
-          orgType: type,
-          registrationNumber: registration_number,
-          status: 'PENDING'
-        },
-        message: 'Your hospital registration has been submitted successfully. Please wait for admin approval.',
-        requiresApproval: true
-      });
+       // Persist organization
+       const org = await Organization.create({
+         org_type: 'HOSPITAL',
+         registration_number,
+         name,
+         email: official_email,
+         phone,
+         password_hash: passwordHash,
+         address,
+         GPS: gps || null,
+         admin_remarks: null
+       });
+
+       res.status(201).json({
+         status: 'success',
+         code: 201,
+         data: {
+           message: 'Hospital registration submitted successfully. Please wait for admin approval.',
+           orgId: org.org_id,
+           orgType: type,
+           registrationNumber: registration_number,
+           status: 'PENDING'
+         },
+         message: 'Your hospital registration has been submitted successfully. Please wait for admin approval.',
+         requiresApproval: true
+       });
 
     } catch (err) {
       console.error('Hospital registration error:', err);
@@ -316,7 +329,7 @@ router.get(
           message: 'User not found'
         });
       }
-      const roleName = (user.role && roleName) || req.user.role || 'CUSTOMER';
+       const roleName = (user && user.role) || req.user.role || 'CUSTOMER';
       const org = user.organization || null;
 
       res.json({

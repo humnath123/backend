@@ -62,7 +62,13 @@ const ROUTERS = [
     prefix: '/api',
     file: '../routes/differentiators.js',
     tag: 'Differentiators',
-    description: 'Scored donor matching, connected stock network, signed donor identity and emergency broadcasts.',
+    description: 'Scored donor matching, connected stock network, signed donor identity, demand forecasts and emergency broadcasts.',
+  },
+  {
+    prefix: '/api',
+    file: '../routes/preferences.js',
+    tag: 'Preferences and Profile',
+    description: 'Shared appearance (dark/light mode), language, accessibility preferences and profile updates across all roles.',
   },
 ];
 

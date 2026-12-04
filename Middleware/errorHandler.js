@@ -3,6 +3,8 @@
  * Catches async errors and passes them to the response handler
  */
 
+const { error: sendErrorResponse } = require('./responseHandler');
+
 const errorHandler = (err, req, res, next) => {
   let status = err.status || 500;
   let message = err.message || 'Internal server error';

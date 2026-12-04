@@ -8,6 +8,7 @@ const V = require('../Validators/dashboards');
 const Differentiators = require('../Models/differentiators');
 const { scoreRequest } = require('../services/matching');
 const { broadcastRequest } = require('../services/broadcast');
+const { computeForecasts } = require('../services/forecasting');
 const { signDonorId, verifyDonorId } = require('../services/identity');
 const { ok, paged, parsePaging, handle } = require('../Utils/responses');
 
@@ -233,6 +234,30 @@ router.get(
       district: d.district,
       verifiedDonations: d.donations,
     }, 'Donor identity verified');
+  })
+);
+
+// --------------------------------------------------------- demand forecast --
+
+router.get(
+  '/forecasts',
+  auth,
+  validateQuery(V.forecastQuery),
+  handle(async (req, res) => {
+    const q = req.validated.query || {};
+    const horizonDays = q.horizonDays || 7;
+    let rows = await Differentiators.listForecasts({
+      horizonDays,
+      district: q.district,
+      bloodGroup: q.bloodGroup,
+    });
+
+    if (!rows.length && !q.bloodGroup) {
+      const computed = await computeForecasts({ horizonDays, district: q.district || null });
+      rows = computed.forecasts;
+    }
+
+    ok(res, { horizonDays, forecasts: rows }, 'Demand forecasts retrieved');
   })
 );
 

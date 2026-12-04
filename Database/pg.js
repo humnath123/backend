@@ -41,6 +41,11 @@ const pool = new Pool({
   max: 20,
 });
 
+// Handle pool-level errors to prevent uncaught exceptions from connection timeouts
+pool.on('error', (err) => {
+  console.error('PostgreSQL pool idle error:', err.message);
+});
+
 // Query helper that automatically handles client acquisition and release
 async function query(text, params = [], options = {}) {
   const client = await pool.connect();

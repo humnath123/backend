@@ -19,6 +19,10 @@ const envSchema = Joi.object({
   JWT_SECRET: Joi.string().required(),
   JWT_EXPIRES_IN: Joi.string().default('24h'),
 
+  // Google Sign-In (optional). One or more OAuth client IDs, comma-separated.
+  // When set, POST /api/auth/google-login verifies raw Google ID tokens against these audiences.
+  GOOGLE_CLIENT_ID: Joi.string(),
+
   // Email (Nodemailer)
   SMTP_HOST: Joi.string().default('smtp.gmail.com'),
   SMTP_PORT: Joi.number().default(587),

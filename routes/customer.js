@@ -1,7 +1,23 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../Database/pg.js').getPool();
+const User = require('../Models/users');
 const { auth, checkRole } = require('../Middleware/auth');
+const { body, validationResult } = require('express-validator');
+
+const handleValidationErrors = (req, res, next) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    const e = errors.array()[0];
+    return res.status(400).json({
+      status: 'error',
+      code: 400,
+      message: e.msg,
+      field: e.path || e.param
+    });
+  }
+  next();
+};
 
 const DONATION_INTERVAL_DAYS = parseInt(process.env.DONATION_INTERVAL_DAYS) || 90;
 
@@ -83,15 +99,145 @@ router.patch('/customer/availability', auth, async (req, res) => {
   }
 });
 
+// @route PATCH /api/customer/profile-details
+// @desc    Update donor profile details (name, DOB, blood group, gender, address, etc.)
+// @access  Private (Customer)
+router.patch(
+  '/customer/profile-details',
+  [
+    body('fullName').optional().trim().notEmpty().withMessage('Full name cannot be empty'),
+    body('dateOfBirth').optional().isISO8601().toDate().withMessage('Valid date of birth required'),
+    body('bloodGroup').optional().isIn(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']).withMessage('Valid blood group required'),
+    body('gender').optional().isIn(['MALE', 'FEMALE', 'OTHER']).withMessage('Gender must be MALE, FEMALE, or OTHER'),
+    body('mobile').optional().matches(/^\d{10}$/).withMessage('Phone must be 10 digits'),
+    body('province').optional().notEmpty().withMessage('Province cannot be empty'),
+    body('district').optional().notEmpty().withMessage('District cannot be empty'),
+    body('municipality').optional().notEmpty().withMessage('Municipality cannot be empty'),
+    body('ward').optional().notEmpty().withMessage('Ward cannot be empty'),
+    body('address').optional().notEmpty().withMessage('Address cannot be empty'),
+    body('availableToDonate').optional().isBoolean(),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const {
+        fullName, dateOfBirth, bloodGroup, gender, mobile,
+        province, district, municipality, ward, address, availableToDonate
+      } = req.body;
+
+      const updateData = {};
+      if (fullName !== undefined) updateData.full_name = fullName;
+      if (dateOfBirth !== undefined) updateData.date_of_birth = dateOfBirth;
+      if (bloodGroup !== undefined) updateData.blood_group = bloodGroup;
+      if (gender !== undefined) updateData.gender = gender;
+      if (mobile !== undefined) updateData.mobile = mobile;
+      if (province !== undefined) updateData.province = province;
+      if (district !== undefined) updateData.district = district;
+      if (municipality !== undefined) updateData.municipality = municipality;
+      if (ward !== undefined) updateData.ward = ward;
+      if (address !== undefined) updateData.address = address;
+      if (availableToDonate !== undefined) updateData.available_to_donate = availableToDonate ? 1 : 0;
+
+      const updatedUser = await User.updateProfile(req.user.id, updateData);
+
+      if (!updatedUser) {
+        return res.status(404).json({ status: 'error', code: 404, message: 'User not found' });
+      }
+
+      res.json({
+        status: 'success',
+        code: 200,
+        data: {
+          userId: updatedUser.user_id,
+          fullName: updatedUser.full_name,
+          email: updatedUser.email,
+          mobile: updatedUser.mobile,
+          bloodGroup: updatedUser.blood_group,
+          gender: updatedUser.gender,
+          province: updatedUser.province,
+          district: updatedUser.district,
+          municipality: updatedUser.municipality,
+          ward: updatedUser.ward,
+          address: updatedUser.address,
+          dateOfBirth: iso(updatedUser.date_of_birth),
+          availableToDonate: !!updatedUser.available_to_donate,
+          photoUrl: updatedUser.photo_url,
+        },
+        message: 'Profile details updated successfully'
+      });
+    } catch (e) {
+      console.error('profile details error:', e.message);
+      res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+    }
+  }
+);
+
+// @route PATCH /api/customer/profile-pic
+// @desc    Upload/update profile picture (base64 data URL)
+// @access  Private (Customer)
+router.patch(
+  '/customer/profile-pic',
+  [
+    body('photoUrl').notEmpty().withMessage('Photo URL (base64 data URL) is required'),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const { photoUrl } = req.body;
+
+      // Validate base64 data URL format
+      if (!/^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(photoUrl)) {
+        return res.status(400).json({
+          status: 'error',
+          code: 400,
+          message: 'Invalid photo format. Must be a base64 data URL (image/png, image/jpeg, image/gif, image/webp)'
+        });
+      }
+
+      // Limit image size to ~2MB base64
+      if (photoUrl.length > 3000000) {
+        return res.status(400).json({
+          status: 'error',
+          code: 400,
+          message: 'Image too large. Maximum 2MB.'
+        });
+      }
+
+      await pool.query(
+        'UPDATE users SET photo_url = $1, updated_at = CURRENT_TIMESTAMP WHERE user_id = $2',
+        [photoUrl, req.user.id]
+      );
+
+      const user = await User.findById(req.user.id);
+
+      if (!user) {
+        return res.status(404).json({ status: 'error', code: 404, message: 'User not found' });
+      }
+
+      res.json({
+        status: 'success',
+        code: 200,
+        data: { photoUrl: user.photo_url },
+        message: 'Profile picture updated successfully'
+      });
+    } catch (e) {
+      console.error('profile pic error:', e.message);
+      res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+    }
+  }
+);
+
 // @route GET /api/camps
 router.get('/camps', auth, async (req, res) => {
   try {
     const r = await pool.query(
-      `SELECT e.*, cr.user_id IS NOT NULL AS is_joined
-       FROM events e
-       LEFT JOIN camp_registrations cr ON cr.event_id = e.event_id AND cr.user_id = $1
-       WHERE e.date >= CURRENT_TIMESTAMP
-       ORDER BY e.date ASC LIMIT 100`,
+      `SELECT e.camp_id as id, e.camp_date as date, e.title, e.organizer, e.venue, e.start_time, e.end_time,
+              e.contact_phone, e.GPS, e.status, e.category, e.description,
+              cr.user_id IS NOT NULL AS is_joined
+       FROM donation_camps e
+       LEFT JOIN camp_registrations cr ON COALESCE(cr.camp_id, cr.event_id) = e.camp_id AND cr.user_id = $1
+       WHERE e.camp_date >= CURRENT_TIMESTAMP
+       ORDER BY e.camp_date ASC LIMIT 100`,
       [req.user.id]
     );
     res.json({ status: 'success', code: 200, data: r.rows.map((e) => ({ ...e, date: iso(e.date) })), message: 'Camps retrieved' });
@@ -117,7 +263,7 @@ router.post('/camps', auth, checkRole(['HOSPITAL', 'NGO', 'ORGANIZATION', 'ADMIN
       if (status !== 'VERIFIED') return res.status(403).json({ status: 'error', code: 403, message: 'Organization must be verified to publish camps' });
     }
     const r = await pool.query(
-      `INSERT INTO events (title, description, category, date, start_time, end_time, venue, address,
+      `INSERT INTO donation_camps (title, description, category, camp_date, start_time, end_time, venue, address,
          province, district, municipality, ward, GPS, contact_person, contact_phone, organizer, status)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'PUBLISHED')
        RETURNING *`,
@@ -137,12 +283,12 @@ router.post('/camps/:id/join', auth, async (req, res) => {
   try {
     const id = parseInt(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', code: 400, message: 'Invalid id' });
-    const ev = await pool.query('SELECT event_id, date, title, organizer, venue, start_time, end_time, contact_phone, GPS FROM events WHERE event_id = $1', [id]);
+    const ev = await pool.query('SELECT camp_id as id, camp_date as date, title, organizer, venue, start_time, end_time, contact_phone, GPS FROM donation_camps WHERE camp_id = $1', [id]);
     if (!ev.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Camp not found' });
     if (new Date(ev.rows[0].date) < new Date()) return res.status(400).json({ status: 'error', code: 400, message: 'Cannot join a past camp' });
     const ins = await pool.query(
-      `INSERT INTO camp_registrations (event_id, user_id) VALUES ($1,$2)
-       ON CONFLICT (event_id, user_id) DO NOTHING RETURNING registration_id`,
+      `INSERT INTO camp_registrations (camp_id, event_id, user_id) VALUES ($1,$1,$2)
+       ON CONFLICT (camp_id, user_id) DO NOTHING RETURNING registration_id`,
       [id, req.user.id]
     );
     if (!ins.rows.length) return res.status(409).json({ status: 'error', code: 409, message: 'Already joined' });
@@ -163,11 +309,11 @@ router.delete('/camps/:id/join', auth, async (req, res) => {
   try {
     const id = parseInt(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', code: 400, message: 'Invalid id' });
-    const r = await pool.query('DELETE FROM camp_registrations WHERE event_id = $1 AND user_id = $2 RETURNING registration_id', [id, req.user.id]);
+    const r = await pool.query('DELETE FROM camp_registrations WHERE camp_id = $1 AND user_id = $2 RETURNING registration_id', [id, req.user.id]);
     if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not joined' });
     const eventEmails = require('../services/eventEmails');
     const u = await pool.query('SELECT user_id, full_name, email FROM users WHERE user_id=$1', [req.user.id]);
-    const ev = await pool.query('SELECT event_id, date, title, organizer, venue, start_time, end_time, contact_phone, GPS FROM events WHERE event_id=$1', [id]);
+    const ev = await pool.query('SELECT camp_id as id, camp_date as date, title, organizer, venue, start_time, end_time, contact_phone, GPS FROM donation_camps WHERE camp_id=$1', [id]);
     if (ev.rows[0]) await eventEmails.send('REGISTRATION_CANCELLED', ev.rows[0], u.rows[0]);
     await eventEmails.cancelReminders(id, req.user.id);
     res.json({ status: 'success', code: 200, data: { eventId: id }, message: 'Left camp' });
@@ -180,12 +326,92 @@ router.delete('/camps/:id/join', auth, async (req, res) => {
 // @route GET /api/donations  (history of current user)
 router.get('/donations', auth, async (req, res) => {
   try {
+    const limit = Math.min(parseInt(req.query.limit) || 50, 100);
+    const offset = parseInt(req.query.offset) || 0;
+    const status = req.query.status;
+    
+    let whereClause = 'WHERE dr.donor_user_id = $1';
+    const params = [req.user.id];
+    let paramCount = 1;
+    
+    if (status) {
+      paramCount++;
+      whereClause += ` AND dr.status = $${paramCount}`;
+      params.push(status);
+    }
+    
+    paramCount++;
+    params.push(limit);
+    paramCount++;
+    params.push(offset);
+    
     const r = await pool.query(
-      `SELECT donation_id, request_id, hospital_org_id, blood_group, component, units, donation_date, status
-       FROM donation_records WHERE donor_user_id = $1 ORDER BY donation_date DESC`,
+      `SELECT 
+         dr.donation_id, dr.request_id, dr.hospital_org_id, dr.blood_group, dr.component, dr.units, 
+         dr.donation_date, dr.status, dr.result_summary, dr.result_abnormal, dr.report_base64,
+         dr.verified_by, dr.verified_at, dr.notes,
+         h.name as hospital_name, h.type as hospital_type,
+          c.certificate_id, c.verification_code, c.issued_date as certificate_issued_at, c.revoked as certificate_revoked
+       FROM donation_records dr
+       LEFT JOIN hospitals h ON h.id = dr.hospital_org_id
+       LEFT JOIN certificates c ON c.donation_id = dr.donation_id
+       ${whereClause}
+       ORDER BY dr.donation_date DESC
+       LIMIT $${paramCount - 1} OFFSET $${paramCount}`,
+      params
+    );
+    
+    // Get total count
+    const countRes = await pool.query(
+      `SELECT COUNT(*)::int as total FROM donation_records dr ${whereClause}`,
       [req.user.id]
     );
-    res.json({ status: 'success', code: 200, data: r.rows.map((d) => ({ ...d, donation_date: iso(d.donation_date) })), message: 'Donation history' });
+    
+    const donations = r.rows.map(d => ({
+      donationId: d.donation_id,
+      requestId: d.request_id,
+      hospitalOrgId: d.hospital_org_id,
+      hospitalName: d.hospital_name,
+      hospitalType: d.hospital_type,
+      bloodGroup: d.blood_group,
+      component: d.component,
+      units: d.units,
+      donationDate: iso(d.donation_date),
+      status: d.status,
+      resultSummary: d.result_summary,
+      resultAbnormal: !!d.result_abnormal,
+      hasReport: !!d.report_base64,
+      verifiedBy: d.verified_by,
+      verifiedAt: iso(d.verified_at),
+      notes: d.notes,
+      certificate: d.certificate_id ? {
+        certificateId: d.certificate_id,
+        verificationCode: d.verification_code,
+        issuedAt: iso(d.certificate_issued_at),
+        revoked: !!d.certificate_revoked,
+        downloadUrl: d.certificate_revoked ? null : `${process.env.BACKEND_PUBLIC_URL || 'https://backend-9x7p.onrender.com'}/api/certificates/${d.certificate_id}/download`,
+        verifyUrl: `${process.env.BACKEND_PUBLIC_URL || 'https://backend-9x7p.onrender.com'}/api/certificates/verify/${d.verification_code}`
+      } : null
+    }));
+    
+    // Group by year for timeline
+    const timeline = {};
+    donations.forEach(d => {
+      const year = d.donationDate ? d.donationDate.split('-')[0] : 'Unknown';
+      if (!timeline[year]) timeline[year] = [];
+      timeline[year].push(d);
+    });
+    
+    res.json({ 
+      status: 'success', code: 200, 
+      data: { 
+        donations, 
+        timeline: Object.entries(timeline).map(([year, items]) => ({ year: parseInt(year), donations: items })).sort((a, b) => b.year - a.year),
+        total: parseInt(countRes.rows[0].total),
+        limit, offset
+      }, 
+      message: 'Donation history retrieved' 
+    });
   } catch (e) {
     console.error('donations list error:', e.message);
     res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
@@ -254,6 +480,217 @@ router.post('/rewards/:id/claim', auth, async (req, res) => {
   }
 });
 
+// @route GET /api/badges
+// @desc Get all available badges with user's earned status
+router.get('/badges', auth, async (req, res) => {
+  try {
+    const stats = await donationStats(req.user.id);
+    const badges = await pool.query(
+      `SELECT b.*, ub.earned_at IS NOT NULL AS earned, ub.earned_at
+       FROM badges b
+       LEFT JOIN user_badges ub ON ub.badge_id = b.badge_id AND ub.user_id = $1
+       WHERE b.is_active = 1
+       ORDER BY b.badge_type, b.points_reward`,
+      [req.user.id]
+    );
+    
+    // Check eligibility for each badge
+    const badgesWithEligibility = badges.rows.map(b => {
+      let earned = !!b.earned;
+      let eligible = false;
+      let progress = 0;
+      
+      if (!earned) {
+        const criteria = b.criteria || {};
+        if (criteria.first_donation && stats.total >= 1) { eligible = true; progress = 100; }
+        else if (criteria.donations) { 
+          progress = Math.min(100, Math.round((stats.total / criteria.donations) * 100));
+          eligible = stats.total >= criteria.donations;
+        }
+        else if (criteria.emergency_donation) { eligible = false; progress = 0; } // Would need to check emergency donations
+        else if (criteria.camps_attended) { eligible = false; progress = 0; } // Would need camp attendance
+        else if (criteria.camp_organized) { eligible = false; progress = 0; }
+        else if (criteria.monthly_top) { eligible = false; progress = 0; }
+        else if (criteria.blood_group) { 
+          // Check user's blood group
+          eligible = false; progress = 0;
+        }
+      }
+      
+      return { ...b, earned, eligible, progress, earnedAt: b.earned_at };
+    });
+    
+    res.json({ status: 'success', code: 200, data: badgesWithEligibility, message: 'Badges retrieved' });
+  } catch (e) {
+    console.error('badges error:', e.message);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+  }
+});
+
+// @route GET /api/badges/earned
+// @desc Get user's earned badges with details
+router.get('/badges/earned', auth, async (req, res) => {
+  try {
+    const earned = await pool.query(
+      `SELECT b.*, ub.earned_at, ub.donation_id
+       FROM user_badges ub
+       JOIN badges b ON b.badge_id = ub.badge_id
+       WHERE ub.user_id = $1
+       ORDER BY ub.earned_at DESC`,
+      [req.user.id]
+    );
+    res.json({ status: 'success', code: 200, data: earned.rows, message: 'Earned badges retrieved' });
+  } catch (e) {
+    console.error('earned badges error:', e.message);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+  }
+});
+
+// @route GET /api/leaderboard/monthly
+// @desc Get monthly donation leaderboard
+router.get('/leaderboard/monthly', auth, async (req, res) => {
+  try {
+    const year = parseInt(req.query.year) || new Date().getFullYear();
+    const month = parseInt(req.query.month) || new Date().getMonth() + 1;
+    const limit = Math.min(parseInt(req.query.limit) || 50, 100);
+    
+    const leaderboard = await pool.query(
+      `SELECT ml.rank, u.user_id, u.full_name, u.blood_group, ml.donations_count, ml.points_earned
+       FROM monthly_leaderboard ml
+       JOIN users u ON u.user_id = ml.user_id
+       WHERE ml.year = $1 AND ml.month = $2
+       ORDER BY ml.rank ASC
+       LIMIT $3`,
+      [year, month, limit]
+    );
+    
+    res.json({ 
+      status: 'success', code: 200, 
+      data: { year, month, leaderboard: leaderboard.rows }, 
+      message: 'Monthly leaderboard retrieved' 
+    });
+  } catch (e) {
+    console.error('monthly leaderboard error:', e.message);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+  }
+});
+
+// @route GET /api/leaderboard/all-time
+// @desc Get all-time donation leaderboard
+router.get('/leaderboard/all-time', auth, async (req, res) => {
+  try {
+    const limit = Math.min(parseInt(req.query.limit) || 50, 100);
+    
+    const leaderboard = await pool.query(
+      `SELECT 
+         ROW_NUMBER() OVER (ORDER BY dp.total_donations DESC, u.full_name) AS rank,
+         u.user_id, u.full_name, u.blood_group, dp.total_donations
+       FROM donor_profiles dp
+       JOIN users u ON u.user_id = dp.user_id
+       WHERE dp.total_donations > 0
+       ORDER BY dp.total_donations DESC, u.full_name
+       LIMIT $1`,
+      [limit]
+    );
+    
+    res.json({ 
+      status: 'success', code: 200, 
+      data: { leaderboard: leaderboard.rows }, 
+      message: 'All-time leaderboard retrieved' 
+    });
+  } catch (e) {
+    console.error('all-time leaderboard error:', e.message);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+  }
+});
+
+// @route GET /api/achievements
+// @desc Get user's achievement summary (milestones, stats)
+router.get('/achievements', auth, async (req, res) => {
+  try {
+    const stats = await donationStats(req.user.id);
+    
+    // Get earned badges count by type
+    const badgeStats = await pool.query(
+      `SELECT b.badge_type, COUNT(*) as count
+       FROM user_badges ub
+       JOIN badges b ON b.badge_id = ub.badge_id
+       WHERE ub.user_id = $1
+       GROUP BY b.badge_type`,
+      [req.user.id]
+    );
+    
+    // Get recent donations for streak calculation
+    const recentDonations = await pool.query(
+      `SELECT donation_date FROM donation_records 
+       WHERE donor_user_id = $1 AND status = 'COMPLETED'
+       ORDER BY donation_date DESC LIMIT 12`,
+      [req.user.id]
+    );
+    
+    // Calculate current streak (consecutive months with donation)
+    let currentStreak = 0;
+    let longestStreak = 0;
+    let tempStreak = 0;
+    const now = new Date();
+    let currentMonth = now.getMonth();
+    let currentYear = now.getFullYear();
+    
+    for (const d of recentDonations.rows) {
+      const donationDate = new Date(d.donation_date);
+      const donationMonth = donationDate.getMonth();
+      const donationYear = donationDate.getFullYear();
+      
+      if (donationYear === currentYear && donationMonth === currentMonth) {
+        tempStreak++;
+        currentMonth--;
+        if (currentMonth < 0) { currentMonth = 11; currentYear--; }
+      } else if (donationYear === currentYear && donationMonth === currentMonth + 1 || 
+                 (currentMonth === 11 && donationMonth === 0 && donationYear === currentYear + 1)) {
+        tempStreak++;
+        currentMonth = donationMonth;
+        currentYear = donationYear;
+      } else {
+        break;
+      }
+    }
+    currentStreak = tempStreak;
+    
+    // Longest streak calculation (simplified)
+    longestStreak = Math.max(currentStreak, 0); // Would need full history for accurate
+    
+    const milestones = [
+      { donations: 1, name: 'First Donation', achieved: stats.total >= 1 },
+      { donations: 5, name: 'Lifesaver', achieved: stats.total >= 5 },
+      { donations: 10, name: 'Regular Donor', achieved: stats.total >= 10 },
+      { donations: 25, name: 'Hero Donor', achieved: stats.total >= 25 },
+      { donations: 50, name: 'Legendary Donor', achieved: stats.total >= 50 },
+      { donations: 100, name: 'Century Donor', achieved: stats.total >= 100 }
+    ];
+    
+    const nextMilestone = milestones.find(m => !m.achieved) || null;
+    
+    res.json({
+      status: 'success', code: 200,
+      data: {
+        totalDonations: stats.total,
+        lastDonationDate: stats.lastDate,
+        nextEligibleDate: stats.nextEligible,
+        currentStreak,
+        longestStreak,
+        badgesByType: badgeStats.rows.reduce((acc, r) => { acc[r.badge_type] = r.count; return acc; }, {}),
+        milestones,
+        nextMilestone,
+        pointsBalance: stats.total * 10 // Simplified: 10 points per donation
+      },
+      message: 'Achievements retrieved'
+    });
+  } catch (e) {
+    console.error('achievements error:', e.message);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+  }
+});
+
 // @route GET /api/notifications
 router.get('/notifications', auth, async (req, res) => {
   try {
@@ -269,6 +706,17 @@ router.get('/notifications', auth, async (req, res) => {
   }
 });
 
+// @route PUT /api/notifications/read-all
+router.put('/notifications/read-all', auth, async (req, res) => {
+  try {
+    const r = await pool.query('UPDATE notifications SET is_read = 1 WHERE user_id = $1 AND COALESCE(is_read, 0) = 0', [req.user.id]);
+    res.json({ status: 'success', code: 200, data: { updated: r.rowCount }, message: 'All notifications marked as read' });
+  } catch (e) {
+    console.error('notif read-all error:', e.message);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+  }
+});
+
 // @route PUT /api/notifications/:id/read
 router.put('/notifications/:id/read', auth, async (req, res) => {
   try {
@@ -279,6 +727,20 @@ router.put('/notifications/:id/read', auth, async (req, res) => {
     res.json({ status: 'success', code: 200, data: { notificationId: id, isRead: true }, message: 'Marked as read' });
   } catch (e) {
     console.error('notif read error:', e.message);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+  }
+});
+
+// @route DELETE /api/notifications/:id
+router.delete('/notifications/:id', auth, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', code: 400, message: 'Invalid id' });
+    const r = await pool.query('DELETE FROM notifications WHERE notification_id = $1 AND user_id = $2 RETURNING notification_id', [id, req.user.id]);
+    if (!r.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Notification not found' });
+    res.json({ status: 'success', code: 200, data: { notificationId: id, deleted: true }, message: 'Notification deleted' });
+  } catch (e) {
+    console.error('notif delete error:', e.message);
     res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
   }
 });

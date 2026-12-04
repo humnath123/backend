@@ -10,6 +10,7 @@ const Patient = require('../Models/patient');
 const { resolveHospital, requirePermission } = require('../Utils/tenant');
 const { ok, paged, parsePaging, handle } = require('../Utils/responses');
 const { toCsv, sendCsv } = require('../Utils/csv');
+const { shortageForStock } = require('../services/forecasting');
 
 /**
  * Hospital dashboard: profile, analytics, branches, staff and permissions,
@@ -444,6 +445,14 @@ router.get(
          LIMIT 5000`,
         [hospital.id]
       ),
+      issues: () => query(
+        `SELECT id, request_id, blood_group, component, units, patient_name, ward, issued_to, crossmatch_ref, issued_at
+         FROM hospital_blood_issues
+         WHERE hospital_id = $1
+         ORDER BY issued_at DESC
+         LIMIT 5000`,
+        [hospital.id]
+      ),
     };
 
     const run = queries[kind];
@@ -487,6 +496,133 @@ router.get(
     );
 
     paged(res, rows.rows.map((row) => ({ ...row, id: row.log_id })), { ...page, total: total.rows[0].total }, 'Audit logs retrieved');
+  })
+);
+
+// -------------------------------------------------------------- requests ----
+
+router.get(
+  '/requests',
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const hospital = await resolveHospital(req);
+    const page = parsePaging(req, 50);
+    const result = await HospitalOps.listRequests(hospital.id, {
+      ...page,
+      status: (req.validated.query || {}).status,
+      priority: req.query.priority,
+    });
+    paged(res, result.rows, { ...page, total: result.total }, 'Hospital blood requests retrieved');
+  })
+);
+
+router.patch(
+  '/requests/:id',
+  validateParams(V.idParam),
+  validateBody(V.hospitalRequestUpdate),
+  handle(async (req, res) => {
+    const hospital = await resolveHospital(req);
+    await requirePermission(req, hospital.id, 'requests.manage');
+    const row = await HospitalOps.updateRequestStatus(
+      hospital.id,
+      req.validated.params.id,
+      req.user.id,
+      req.user.role,
+      req.body
+    );
+    ok(res, row, `Request moved to ${row.status}`);
+  })
+);
+
+// --------------------------------------------------- donations & collections -
+
+router.get(
+  '/donations',
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const hospital = await resolveHospital(req);
+    const page = parsePaging(req, 50);
+    const result = await HospitalOps.listDonations(hospital.id, {
+      ...page,
+      status: (req.validated.query || {}).status,
+    });
+    paged(res, result.rows, { ...page, total: result.total }, 'Hospital donations retrieved');
+  })
+);
+
+router.post(
+  '/collections',
+  validateBody(V.hospitalCollectionBody),
+  handle(async (req, res) => {
+    const hospital = await resolveHospital(req);
+    await requirePermission(req, hospital.id, 'inventory.manage');
+    const row = await HospitalOps.recordCollection(hospital.id, req.user.id, req.body);
+    await HospitalOps.refreshAlerts(hospital.id);
+    ok(res, row, 'Blood collection recorded', 201);
+  })
+);
+
+// --------------------------------------------------------- blood issues ----
+
+router.get(
+  '/issues',
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const hospital = await resolveHospital(req);
+    const page = parsePaging(req, 50);
+    const result = await HospitalOps.listIssues(hospital.id, page);
+    paged(res, result.rows, { ...page, total: result.total }, 'Blood issue records retrieved');
+  })
+);
+
+router.post(
+  '/issues',
+  validateBody(V.hospitalIssueBody),
+  handle(async (req, res) => {
+    const hospital = await resolveHospital(req);
+    await requirePermission(req, hospital.id, 'inventory.manage');
+    const row = await HospitalOps.issueBlood(hospital.id, req.user.id, req.body);
+    await HospitalOps.refreshAlerts(hospital.id);
+    ok(res, row, 'Blood issued and inventory updated', 201);
+  })
+);
+
+// ------------------------------------------------------------------ camps ---
+
+router.get(
+  '/camps',
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const hospital = await resolveHospital(req);
+    const page = parsePaging(req, 50);
+    const result = await HospitalOps.listCamps(hospital.id, page);
+    paged(res, result.rows, { ...page, total: result.total }, 'Hospital camps retrieved');
+  })
+);
+
+// --------------------------------------------------------------- forecast ---
+
+router.get(
+  '/forecast',
+  validateQuery(V.forecastQuery),
+  handle(async (req, res) => {
+    const hospital = await resolveHospital(req);
+    const horizon = (req.validated.query || {}).horizonDays || 7;
+
+    const inv = await query(
+      `SELECT blood_group, SUM(available_quantity)::int AS available
+       FROM hospital_inventory
+       WHERE hospital_id = $1 AND status = 'AVAILABLE'
+       GROUP BY blood_group`,
+      [hospital.id]
+    );
+    const available = inv.rows.reduce((acc, row) => {
+      acc[row.blood_group] = Number(row.available || 0);
+      return acc;
+    }, {});
+
+    const shortages = await shortageForStock({ available, horizonDays: horizon });
+    ok(res, { horizonDays: horizon, availableByGroup: available, shortages }, 'Hospital demand forecast generated');
   })
 );
 

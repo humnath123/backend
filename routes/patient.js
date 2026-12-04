@@ -225,6 +225,99 @@ router.get(
   })
 );
 
+/** Shared activity history alias across all dashboards. */
+router.get(
+  '/activity',
+  auth,
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const page = parsePaging(req, 30);
+    const result = await Patient.listActivity(req.user.id, page);
+    paged(res, result.rows.map((row) => ({
+      id: row.log_id,
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      action: row.action,
+      at: row.created_at || row.change_date,
+      details: row.new_values,
+    })), { ...page, total: result.total }, 'Activity retrieved');
+  })
+);
+
+// ------------------------------------------------------ nearby requests ----
+
+/**
+ * Nearby open blood requests (NORMAL + EMERGENCY) for donors.
+ * Filters by compatible blood groups if the donor has a blood group or ?compatible=true.
+ */
+router.get(
+  '/customer/nearby-requests',
+  auth,
+  handle(async (req, res) => {
+    const pool = require('../Database/pg.js').getPool();
+    const { donorGroupsFor } = require('../Models/differentiators');
+    const me = await pool.query('SELECT blood_group, gps_lat, gps_lng FROM users WHERE user_id = $1', [req.user.id]);
+    const profile = me.rows[0] || {};
+
+    const lat = req.query.latitude !== undefined ? parseFloat(req.query.latitude) : (profile.gps_lat ?? 27.7172);
+    const lng = req.query.longitude !== undefined ? parseFloat(req.query.longitude) : (profile.gps_lng ?? 85.324);
+    const radiusKm = Math.min(Math.max(parseFloat(req.query.radiusKm) || 50, 1), 500);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+
+    const params = [lat, lng];
+    const conditions = [
+      `br.status IN ('PENDING', 'UNDER_REVIEW', 'APPROVED', 'SEARCHING_INVENTORY', 'SEARCHING_DONORS')`,
+      `h.latitude IS NOT NULL AND h.longitude IS NOT NULL`,
+    ];
+
+    if (req.query.priority && ['NORMAL', 'EMERGENCY'].includes(req.query.priority)) {
+      params.push(req.query.priority);
+      conditions.push(`br.priority = $${params.length}`);
+    }
+
+    if (req.query.bloodGroup) {
+      params.push(req.query.bloodGroup);
+      conditions.push(`br.blood_group = $${params.length}`);
+    } else if (req.query.compatible === 'true' && profile.blood_group) {
+      // Requests whose recipient blood group can receive from this donor's group
+      const allGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+      const recipientGroups = allGroups.filter((g) => donorGroupsFor(g).includes(profile.blood_group));
+      params.push(recipientGroups);
+      conditions.push(`br.blood_group = ANY($${params.length}::varchar[])`);
+    }
+
+    params.push(radiusKm, limit, offset);
+    const radiusIdx = params.length - 2;
+    const limitIdx = params.length - 1;
+    const offsetIdx = params.length;
+
+    const r = await pool.query(
+      `SELECT * FROM (
+         SELECT br.request_id, br.patient_name, br.blood_group, br.component, br.units_requested,
+                br.priority, br.status, br.required_date, br.created_at,
+                h.id AS hospital_id, h.name AS hospital_name, h.address AS hospital_address,
+                h.latitude, h.longitude,
+                (6371 * acos(
+                  LEAST(1, GREATEST(-1,
+                    cos(radians($1)) * cos(radians(h.latitude)) * cos(radians(h.longitude) - radians($2)) +
+                    sin(radians($1)) * sin(radians(h.latitude))
+                  ))
+                )) AS distance_km
+         FROM blood_requests br
+         JOIN hospitals h ON h.id = br.hospital_id
+         WHERE ${conditions.join(' AND ')}
+       ) sub
+       WHERE distance_km <= $${radiusIdx}
+       ORDER BY CASE priority WHEN 'EMERGENCY' THEN 0 ELSE 1 END, distance_km ASC
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      params
+    );
+
+    paged(res, r.rows.map((row) => ({ ...row, distanceKm: Number(Number(row.distance_km).toFixed(2)) })), { limit, offset, total: r.rows.length }, 'Nearby blood requests retrieved');
+  })
+);
+
 // ------------------------------------------------------------ invitations ---
 
 router.get(

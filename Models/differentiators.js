@@ -163,7 +163,7 @@ async function eligibleDonors({ bloodGroup, latitude, longitude, radiusKm, limit
        LEFT JOIN donor_profiles dp ON dp.user_id = u.user_id
        LEFT JOIN user_privacy_settings ps ON ps.user_id = u.user_id
        WHERE u.role_id = 2
-         AND u.is_active = TRUE
+         AND u.is_active = 1
          AND u.available_to_donate = 1
          AND u.gps_lat IS NOT NULL AND u.gps_lng IS NOT NULL
          AND u.blood_group = ANY($1::varchar[])

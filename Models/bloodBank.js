@@ -612,6 +612,191 @@ async function listSupplyRequests(bloodBankId, { limit, offset }) {
   return { rows: rows.rows, total: total.rows[0].total };
 }
 
+// ------------------------------------------------------ issue & dispatch ----
+
+async function issueUnit(bloodBankId, userId, data) {
+  return withTransaction(async (client) => {
+    const cur = await client.query(
+      'SELECT * FROM blood_units WHERE id = $1 AND blood_bank_id = $2 FOR UPDATE',
+      [data.unitId, bloodBankId]
+    );
+    if (!cur.rows.length) throw httpError(404, 'Blood unit not found.');
+
+    const unit = cur.rows[0];
+    if (!['AVAILABLE', 'RESERVED', 'CROSSMATCHED'].includes(unit.status)) {
+      throw httpError(409, `A ${unit.status.toLowerCase()} unit cannot be issued.`);
+    }
+
+    await client.query(
+      `UPDATE blood_units SET status = 'ISSUED', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+      [unit.id]
+    );
+
+    await client.query(
+      `INSERT INTO unit_status_events (unit_id, from_status, to_status, reason, actor_id)
+       VALUES ($1, $2, 'ISSUED', $3, $4)`,
+      [unit.id, unit.status, `Issued via ${data.dispatchMethod || 'COURIER'}`, userId]
+    );
+
+    const issue = await client.query(
+      `INSERT INTO blood_bank_issues
+         (blood_bank_id, unit_id, request_id, hospital_id, recipient_name, blood_group, component,
+          dispatch_method, driver_name, driver_phone, vehicle_number, issued_by, notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       RETURNING *`,
+      [
+        bloodBankId,
+        unit.id,
+        data.requestId || unit.reserved_for_request_id || null,
+        data.hospitalId || null,
+        data.recipientName || null,
+        unit.blood_group,
+        unit.component,
+        data.dispatchMethod || 'COURIER',
+        data.driverName || null,
+        data.driverPhone || null,
+        data.vehicleNumber || null,
+        userId,
+        data.notes || null,
+      ]
+    );
+
+    await syncAggregate(client, bloodBankId, unit.blood_group, unit.component);
+    return issue.rows[0];
+  });
+}
+
+async function listIssues(bloodBankId, { limit, offset }) {
+  const total = await query('SELECT COUNT(*)::int AS total FROM blood_bank_issues WHERE blood_bank_id = $1', [bloodBankId]);
+  const rows = await query(
+    `SELECT i.*, u.unit_code, u.barcode_value, h.name AS hospital_name, actor.full_name AS issued_by_name
+     FROM blood_bank_issues i
+     JOIN blood_units u ON u.id = i.unit_id
+     LEFT JOIN hospitals h ON h.id = i.hospital_id
+     LEFT JOIN users actor ON actor.user_id = i.issued_by
+     WHERE i.blood_bank_id = $1
+     ORDER BY i.dispatched_at DESC
+     LIMIT $2 OFFSET $3`,
+    [bloodBankId, limit, offset]
+  );
+  return { rows: rows.rows, total: total.rows[0].total };
+}
+
+async function expireOverdueUnits(bloodBankId, userId) {
+  return withTransaction(async (client) => {
+    const overdue = await client.query(
+      `SELECT id, status, blood_group, component
+       FROM blood_units
+       WHERE blood_bank_id = $1 AND status IN ('AVAILABLE', 'RESERVED') AND expiry_date < CURRENT_DATE
+       FOR UPDATE`,
+      [bloodBankId]
+    );
+
+    const touched = new Set();
+    for (const u of overdue.rows) {
+      await client.query(`UPDATE blood_units SET status = 'EXPIRED', updated_at = CURRENT_TIMESTAMP WHERE id = $1`, [u.id]);
+      await client.query(
+        `INSERT INTO unit_status_events (unit_id, from_status, to_status, reason, actor_id)
+         VALUES ($1, $2, 'EXPIRED', 'Past expiry date', $3)`,
+        [u.id, u.status, userId]
+      );
+      touched.add(`${u.blood_group}|${u.component}`);
+    }
+
+    for (const key of touched) {
+      const [bg, comp] = key.split('|');
+      await syncAggregate(client, bloodBankId, bg, comp);
+    }
+
+    return { expiredCount: overdue.rows.length };
+  });
+}
+
+// ------------------------------------------------------------ donor mgmt ----
+
+async function listDonors(bloodBankId, { limit, offset, search, bloodGroup }) {
+  const params = [bloodBankId];
+  const conditions = [`u.role_id = 2`];
+  if (bloodGroup) {
+    params.push(bloodGroup);
+    conditions.push(`u.blood_group = $${params.length}`);
+  }
+  if (search) {
+    params.push(`%${search.toLowerCase()}%`);
+    conditions.push(`(lower(u.full_name) LIKE $${params.length} OR u.mobile LIKE $${params.length} OR lower(u.email) LIKE $${params.length})`);
+  }
+
+  const where = `WHERE ${conditions.join(' AND ')}`;
+  const total = await query(`SELECT COUNT(*)::int AS total FROM users u ${where}`, params.slice(1));
+
+  params.push(limit, offset);
+  const rows = await query(
+    `SELECT u.user_id, u.full_name, u.email, u.mobile, u.blood_group, u.district,
+            u.available_to_donate, u.last_donation_date,
+            dp.total_donations, dp.next_eligible_date, dp.health_screening_status,
+            dp.deferral_reason, dp.deferral_until,
+            (SELECT COUNT(*)::int FROM blood_units bu WHERE bu.blood_bank_id = $1 AND bu.donor_user_id = u.user_id) AS units_at_bank
+     FROM users u
+     LEFT JOIN donor_profiles dp ON dp.user_id = u.user_id
+     ${where}
+     ORDER BY units_at_bank DESC, u.full_name ASC
+     LIMIT $${params.length - 1} OFFSET $${params.length}`,
+    params
+  );
+
+  return { rows: rows.rows, total: total.rows[0].total };
+}
+
+async function updateDonorScreening(userId, actorId, { healthScreeningStatus, deferralReason, deferralUntil }) {
+  const user = await query('SELECT user_id FROM users WHERE user_id = $1 AND role_id = 2', [userId]);
+  if (!user.rows.length) throw httpError(404, 'Donor not found.');
+
+  await query(
+    `INSERT INTO donor_profiles (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`,
+    [userId]
+  );
+
+  const r = await query(
+    `UPDATE donor_profiles
+     SET health_screening_status = $1,
+         last_screening_date = CURRENT_DATE,
+         deferral_reason = $2,
+         deferral_until = $3,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE user_id = $4
+     RETURNING *`,
+    [healthScreeningStatus, deferralReason || null, deferralUntil || null, userId]
+  );
+
+  await query(
+    `INSERT INTO audit_logs (entity_type, entity_id, action, changed_by, actor_id, change_date, new_values)
+     VALUES ('DONOR_SCREENING', $1, 'SCREENING_UPDATED', $2, $2, CURRENT_TIMESTAMP, $3::jsonb)`,
+    [userId, actorId, JSON.stringify({ healthScreeningStatus, deferralReason: deferralReason || null })]
+  ).catch(() => {});
+
+  return r.rows[0];
+}
+
+async function listCamps(bloodBankId, { limit, offset }) {
+  const bank = await query('SELECT user_id FROM blood_banks WHERE id = $1', [bloodBankId]);
+  const ownerUserId = bank.rows[0]?.user_id || -1;
+  const total = await query(
+    `SELECT COUNT(*)::int AS total FROM donation_camps
+     WHERE participating_blood_bank_id = $1 OR (organizer_type = 'BLOOD_BANK' AND organizer_id = $2)`,
+    [bloodBankId, ownerUserId]
+  );
+  const rows = await query(
+    `SELECT dc.*,
+            (SELECT COUNT(*)::int FROM camp_registrations cr WHERE COALESCE(cr.camp_id, cr.event_id) = dc.camp_id) AS registrations
+     FROM donation_camps dc
+     WHERE dc.participating_blood_bank_id = $1 OR (dc.organizer_type = 'BLOOD_BANK' AND dc.organizer_id = $2)
+     ORDER BY dc.camp_date DESC
+     LIMIT $3 OFFSET $4`,
+    [bloodBankId, ownerUserId, limit, offset]
+  );
+  return { rows: rows.rows, total: total.rows[0].total };
+}
+
 module.exports = {
   TRANSITIONS,
   COMPONENT_TO_LEGACY,
@@ -631,4 +816,10 @@ module.exports = {
   listReservations,
   decideReservation,
   listSupplyRequests,
+  issueUnit,
+  listIssues,
+  expireOverdueUnits,
+  listDonors,
+  updateDonorScreening,
+  listCamps,
 };

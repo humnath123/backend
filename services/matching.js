@@ -55,7 +55,7 @@ async function scoreRequest(requestId, { radiusKm = 200, limit = 50 } = {}) {
               u.last_donation_date, dp.next_eligible_date, NULL::float AS distance_km
        FROM users u
        LEFT JOIN donor_profiles dp ON dp.user_id = u.user_id
-       WHERE u.role_id = 2 AND u.is_active = TRUE AND u.available_to_donate = 1
+       WHERE u.role_id = 2 AND u.is_active = 1 AND u.available_to_donate = 1
          AND u.blood_group = ANY($1::varchar[])
        LIMIT 400`,
       [compatibleGroups]

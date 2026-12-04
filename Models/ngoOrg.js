@@ -545,6 +545,318 @@ async function listAnnouncements(orgId, { limit, offset }) {
   return { rows: rows.rows, total: total.rows[0].total };
 }
 
+async function updateVolunteer(ngo, campId, volunteerId, patch) {
+  await assertCampOwned(ngo, campId);
+  const fields = [];
+  const params = [];
+  if (patch.role !== undefined) {
+    params.push(patch.role);
+    fields.push(`role = $${params.length}`);
+  }
+  if (patch.hoursLogged !== undefined) {
+    params.push(patch.hoursLogged);
+    fields.push(`hours_logged = $${params.length}`);
+  }
+  if (patch.status !== undefined) {
+    params.push(patch.status);
+    fields.push(`status = $${params.length}`);
+  }
+  if (!fields.length) throw httpError(400, 'Nothing to update.');
+
+  params.push(volunteerId, campId);
+  const r = await query(
+    `UPDATE camp_volunteers SET ${fields.join(', ')}
+     WHERE id = $${params.length - 1} AND camp_id = $${params.length}
+     RETURNING *`,
+    params
+  );
+  if (!r.rowCount) throw httpError(404, 'Volunteer not found.');
+  return r.rows[0];
+}
+
+async function registerCampDonor(ngo, campId, userId) {
+  await assertCampOwned(ngo, campId);
+  const user = await query('SELECT user_id, full_name, blood_group, mobile FROM users WHERE user_id = $1', [userId]);
+  if (!user.rows.length) throw httpError(404, 'Donor user not found.');
+
+  const r = await query(
+    `INSERT INTO camp_registrations (camp_id, event_id, user_id, status)
+     VALUES ($1, $1, $2, 'REGISTERED')
+     ON CONFLICT (camp_id, user_id) DO UPDATE SET status = 'REGISTERED'
+     RETURNING registration_id, camp_id, user_id, status, registration_date`,
+    [campId, userId]
+  );
+  return { ...r.rows[0], donor: user.rows[0] };
+}
+
+async function listCampDonors(ngo, campId) {
+  await assertCampOwned(ngo, campId);
+  const r = await query(
+    `SELECT cr.registration_id, cr.user_id, cr.status, cr.registration_date, cr.check_in_time,
+            u.full_name, u.mobile, u.email, u.blood_group
+     FROM camp_registrations cr
+     JOIN users u ON u.user_id = cr.user_id
+     WHERE COALESCE(cr.camp_id, cr.event_id) = $1
+     ORDER BY cr.registration_date DESC`,
+    [campId]
+  );
+  return r.rows;
+}
+
+async function issueVolunteerCertificate(ngo, campId, volunteerId, issuerId) {
+  const crypto = require('crypto');
+  const camp = await query(
+    `SELECT c.camp_id, c.title, c.camp_date
+     FROM donation_camps c
+     WHERE c.camp_id = $3 AND ${NGO_CAMP_OWNER}`,
+    [ngo.userId, ngo.id, campId]
+  );
+  if (!camp.rows.length) throw httpError(404, 'Camp not found for this NGO.');
+
+  const vol = await query(
+    `SELECT v.*, u.full_name
+     FROM camp_volunteers v
+     JOIN users u ON u.user_id = v.user_id
+     WHERE v.id = $1 AND v.camp_id = $2`,
+    [volunteerId, campId]
+  );
+  if (!vol.rows.length) throw httpError(404, 'Volunteer not found.');
+
+  const existing = await query(
+    `SELECT * FROM volunteer_certificates WHERE camp_id = $1 AND user_id = $2`,
+    [campId, vol.rows[0].user_id]
+  );
+  if (existing.rows.length) return existing.rows[0];
+
+  const ngoRow = await query('SELECT name FROM ngos WHERE id = $1', [ngo.id]);
+  const certId = 'EB-VOL-' + crypto.randomInt(100000, 1000000);
+  const code = 'VQR-' + crypto.randomBytes(6).toString('hex').toUpperCase();
+
+  const r = await query(
+    `INSERT INTO volunteer_certificates
+       (certificate_id, camp_id, ngo_id, user_id, volunteer_name, role, hours_logged,
+        camp_title, camp_date, ngo_name, verification_code, issued_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     RETURNING *`,
+    [
+      certId,
+      campId,
+      ngo.id,
+      vol.rows[0].user_id,
+      vol.rows[0].full_name,
+      vol.rows[0].role,
+      vol.rows[0].hours_logged || 0,
+      camp.rows[0].title,
+      camp.rows[0].camp_date,
+      ngoRow.rows[0]?.name || ngo.name || 'eBlood NGO Partner',
+      code,
+      issuerId,
+    ]
+  );
+  return r.rows[0];
+}
+
+async function listVolunteerCertificates(ngo, campId) {
+  await assertCampOwned(ngo, campId);
+  const r = await query(
+    `SELECT * FROM volunteer_certificates WHERE camp_id = $1 ORDER BY issued_at DESC`,
+    [campId]
+  );
+  return r.rows;
+}
+
+async function addFinanceEntry(ngoId, userId, data) {
+  const r = await query(
+    `INSERT INTO ngo_financial_entries
+       (ngo_id, camp_id, entry_type, category, amount, currency, source_or_payee, description, entry_date, recorded_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     RETURNING *`,
+    [
+      ngoId,
+      data.campId || null,
+      data.entryType,
+      data.category,
+      data.amount,
+      data.currency || 'NPR',
+      data.sourceOrPayee || null,
+      data.description || null,
+      data.entryDate || new Date().toISOString().slice(0, 10),
+      userId,
+    ]
+  );
+  return r.rows[0];
+}
+
+async function financeSummary(ngoId) {
+  const [totals, entries] = await Promise.all([
+    query(
+      `SELECT
+         COALESCE(SUM(amount) FILTER (WHERE entry_type = 'INCOME'), 0)::numeric(12,2) AS total_income,
+         COALESCE(SUM(amount) FILTER (WHERE entry_type = 'EXPENSE'), 0)::numeric(12,2) AS total_expense
+       FROM ngo_financial_entries WHERE ngo_id = $1`,
+      [ngoId]
+    ),
+    query(
+      `SELECT f.*, dc.title AS camp_title
+       FROM ngo_financial_entries f
+       LEFT JOIN donation_camps dc ON dc.camp_id = f.camp_id
+       WHERE f.ngo_id = $1
+       ORDER BY f.entry_date DESC, f.id DESC
+       LIMIT 200`,
+      [ngoId]
+    ),
+  ]);
+  const income = Number(totals.rows[0].total_income || 0);
+  const expense = Number(totals.rows[0].total_expense || 0);
+  return {
+    totalIncome: income,
+    totalExpense: expense,
+    balance: Number((income - expense).toFixed(2)),
+    entries: entries.rows,
+  };
+}
+
+// ------------------------------------------------------------ partners -----
+// Generalized partnership helpers usable by both NGO and ORGANIZATION.
+
+async function listFacilityPartners(ownerType, ownerId) {
+  const r = await query(
+    `SELECT p.*,
+            COALESCE(h.name, b.name, n2.name, o.name, oa.name) AS partner_name
+     FROM partner_links p
+     LEFT JOIN hospitals h ON p.partner_type = 'HOSPITAL' AND h.id = p.partner_id
+     LEFT JOIN blood_banks b ON p.partner_type = 'BLOOD_BANK' AND b.id = p.partner_id
+     LEFT JOIN ngos n2 ON p.partner_type = 'NGO' AND n2.id = p.partner_id
+     LEFT JOIN organizations o ON p.partner_type = 'ORGANIZATION' AND o.org_id = p.partner_id
+     LEFT JOIN org_accounts oa ON p.partner_type = 'ORGANIZATION' AND oa.id = p.partner_id
+     WHERE p.owner_type = $1 AND p.owner_id = $2
+     ORDER BY p.created_at DESC`,
+    [ownerType, ownerId]
+  );
+  return r.rows;
+}
+
+async function requestFacilityPartner(ownerType, ownerId, userId, { partnerType, partnerId, note }) {
+  if (partnerType === 'ORGANIZATION') {
+    const exists = await query(
+      `SELECT 1 FROM organizations WHERE org_id = $1
+       UNION ALL SELECT 1 FROM org_accounts WHERE id = $1 LIMIT 1`,
+      [partnerId]
+    );
+    if (!exists.rows.length) throw httpError(404, 'Partner not found.');
+  } else {
+    const table = { HOSPITAL: 'hospitals', BLOOD_BANK: 'blood_banks', NGO: 'ngos' }[partnerType];
+    const exists = await query(`SELECT id FROM ${table} WHERE id = $1`, [partnerId]);
+    if (!exists.rows.length) throw httpError(404, 'Partner not found.');
+  }
+
+  const r = await query(
+    `INSERT INTO partner_links (owner_type, owner_id, partner_type, partner_id, status, note, requested_by)
+     VALUES ($1, $2, $3, $4, 'REQUESTED', $5, $6)
+     ON CONFLICT (owner_type, owner_id, partner_type, partner_id) DO NOTHING
+     RETURNING *`,
+    [ownerType, ownerId, partnerType, partnerId, note || null, userId]
+  );
+  if (!r.rows.length) throw httpError(409, 'A partnership with that organisation already exists.');
+  return r.rows[0];
+}
+
+async function respondFacilityPartner(ownerType, ownerId, linkId, status) {
+  const r = await query(
+    `UPDATE partner_links SET status = $1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND owner_type = $3 AND owner_id = $4
+     RETURNING id, status`,
+    [status, linkId, ownerType, ownerId]
+  );
+  if (!r.rowCount) throw httpError(404, 'Partnership not found.');
+  return r.rows[0];
+}
+
+async function listCampaignParticipants(orgId, campaignId) {
+  const campaign = await query('SELECT id FROM org_campaigns WHERE id = $1 AND organization_id = $2', [campaignId, orgId]);
+  if (!campaign.rows.length) throw httpError(404, 'Campaign not found.');
+
+  const r = await query(
+    `SELECT p.id, p.campaign_id, p.member_id, p.status, p.donation_record_id, p.updated_at,
+            m.employee_code, m.department, m.user_id,
+            u.full_name, u.email, u.mobile, u.blood_group
+     FROM org_participation p
+     JOIN org_members m ON m.id = p.member_id
+     LEFT JOIN users u ON u.user_id = m.user_id
+     WHERE p.campaign_id = $1
+     ORDER BY p.updated_at DESC`,
+    [campaignId]
+  );
+  return r.rows;
+}
+
+async function issueOrgCertificates(orgId, orgName, campaignId, issuerId, memberIds = null) {
+  const crypto = require('crypto');
+  const campaign = await query('SELECT id, title FROM org_campaigns WHERE id = $1 AND organization_id = $2', [campaignId, orgId]);
+  if (!campaign.rows.length) throw httpError(404, 'Campaign not found.');
+
+  const params = [campaignId];
+  let filter = `AND p.status = 'DONATED'`;
+  if (Array.isArray(memberIds) && memberIds.length) {
+    params.push(memberIds);
+    filter = `AND p.member_id = ANY($2::int[])`;
+  }
+
+  const participants = await query(
+    `SELECT p.member_id, m.user_id, m.employee_code, COALESCE(u.full_name, m.employee_code, 'Member') AS member_name
+     FROM org_participation p
+     JOIN org_members m ON m.id = p.member_id
+     LEFT JOIN users u ON u.user_id = m.user_id
+     WHERE p.campaign_id = $1 ${filter}`,
+    params
+  );
+
+  const issued = [];
+  for (const part of participants.rows) {
+    const existing = await query(
+      `SELECT * FROM org_member_certificates WHERE campaign_id = $1 AND member_id = $2`,
+      [campaignId, part.member_id]
+    );
+    if (existing.rows.length) {
+      issued.push(existing.rows[0]);
+      continue;
+    }
+
+    const certId = 'EB-ORG-' + crypto.randomInt(100000, 1000000);
+    const code = 'OQR-' + crypto.randomBytes(6).toString('hex').toUpperCase();
+    const r = await query(
+      `INSERT INTO org_member_certificates
+         (certificate_id, organization_id, campaign_id, member_id, user_id, member_name,
+          organization_name, campaign_title, verification_code, issued_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       RETURNING *`,
+      [
+        certId,
+        orgId,
+        campaignId,
+        part.member_id,
+        part.user_id || null,
+        part.member_name,
+        orgName || 'eBlood Partner Organization',
+        campaign.rows[0].title,
+        code,
+        issuerId,
+      ]
+    );
+    issued.push(r.rows[0]);
+  }
+  return issued;
+}
+
+async function listOrgCertificates(orgId, { limit, offset }) {
+  const total = await query('SELECT COUNT(*)::int AS total FROM org_member_certificates WHERE organization_id = $1', [orgId]);
+  const rows = await query(
+    `SELECT * FROM org_member_certificates WHERE organization_id = $1 ORDER BY issued_at DESC LIMIT $2 OFFSET $3`,
+    [orgId, limit, offset]
+  );
+  return { rows: rows.rows, total: total.rows[0].total };
+}
+
 module.exports = {
   NGO_CAMP_OWNER,
   listVolunteers,
@@ -571,4 +883,17 @@ module.exports = {
   impactReport,
   publishAnnouncement,
   listAnnouncements,
+  updateVolunteer,
+  registerCampDonor,
+  listCampDonors,
+  issueVolunteerCertificate,
+  listVolunteerCertificates,
+  addFinanceEntry,
+  financeSummary,
+  listFacilityPartners,
+  requestFacilityPartner,
+  respondFacilityPartner,
+  listCampaignParticipants,
+  issueOrgCertificates,
+  listOrgCertificates,
 };

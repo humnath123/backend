@@ -119,6 +119,11 @@ async function role(name, envKey, tests) {
     await expect('activity', 'GET', '/api/customer/activity', { token }, 200);
     await expect('invitations', 'GET', '/api/customer/invitations', { token }, 200);
     await expect('eligibility', 'GET', '/api/customer/eligibility', { token }, 200);
+    await expect('nearby requests', 'GET', '/api/customer/nearby-requests', { token }, 200);
+    await expect('donor invitations', 'GET', '/api/donor-matching/mine', { token }, 200);
+    await expect('shared activity', 'GET', '/api/activity', { token }, 200);
+    await expect('preferences', 'GET', '/api/preferences', { token }, 200);
+    await expect('forecasts', 'GET', '/api/forecasts', { token }, 200);
     await expect('broadcasts', 'GET', '/api/broadcasts/mine', { token }, 200);
     await expect('tickets', 'GET', '/api/support/tickets', { token }, 200);
     await expect('signed card', 'GET', '/api/donor/signature/1', { token }, [200, 403, 404]);
@@ -139,6 +144,11 @@ async function role(name, envKey, tests) {
     await expect('audit logs', 'GET', '/api/hospital/audit-logs', { token }, 200);
     await expect('requests report csv', 'GET', '/api/hospital/reports/requests', { token }, 200);
     await expect('requests report json', 'GET', '/api/hospital/reports/requests?format=json', { token }, 200);
+    await expect('hospital requests', 'GET', '/api/hospital/requests', { token }, 200);
+    await expect('hospital donations', 'GET', '/api/hospital/donations', { token }, 200);
+    await expect('hospital issues', 'GET', '/api/hospital/issues', { token }, 200);
+    await expect('hospital camps', 'GET', '/api/hospital/camps', { token }, 200);
+    await expect('hospital forecast', 'GET', '/api/hospital/forecast', { token }, 200);
   });
 
   await role('BLOOD_BANK', 'SMOKE_BLOODBANK', async (token) => {
@@ -153,6 +163,9 @@ async function role(name, envKey, tests) {
     await expect('transfers', 'GET', '/api/bloodbank/transfers', { token }, 200);
     await expect('audit trail', 'GET', '/api/bloodbank/audit-trail', { token }, 200);
     await expect('forecast', 'GET', '/api/bloodbank/forecast', { token }, 200);
+    await expect('issues', 'GET', '/api/bloodbank/issues', { token }, 200);
+    await expect('donors', 'GET', '/api/bloodbank/donors', { token }, 200);
+    await expect('camps', 'GET', '/api/bloodbank/camps', { token }, 200);
     await expect('scan unknown barcode', 'GET', '/api/bloodbank/units/scan/NOPE', { token }, 404);
   });
 
@@ -169,6 +182,8 @@ async function role(name, envKey, tests) {
     await expect('members', 'GET', '/api/organization/members', { token }, 200);
     await expect('campaigns', 'GET', '/api/organization/campaigns', { token }, 200);
     await expect('announcements', 'GET', '/api/organization/announcements', { token }, 200);
+    await expect('partners', 'GET', '/api/organization/partners', { token }, 200);
+    await expect('certificates', 'GET', '/api/organization/certificates', { token }, 200);
     await expect('impact report', 'GET', '/api/organization/report', { token }, 200);
   });
 
@@ -180,6 +195,8 @@ async function role(name, envKey, tests) {
     await expect('escalations', 'GET', '/api/admin/platform/escalations', { token }, 200);
     await expect('health', 'GET', '/api/admin/platform/health', { token }, 200);
     await expect('feedback summary', 'GET', '/api/admin/platform/feedback-summary', { token }, 200);
+    await expect('emergencies', 'GET', '/api/admin/platform/emergencies', { token }, 200);
+    await expect('campaigns', 'GET', '/api/admin/platform/campaigns', { token }, 200);
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

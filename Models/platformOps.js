@@ -134,8 +134,8 @@ async function listUsers({ limit, offset, role, status, search }) {
     params.push(ROLE_IDS[role]);
     where.push(`u.role_id = $${params.length}`);
   }
-  if (status === 'ACTIVE') where.push('u.is_active = TRUE');
-  if (status === 'SUSPENDED' || status === 'INACTIVE') where.push('u.is_active = FALSE');
+  if (status === 'ACTIVE') where.push('u.is_active = 1');
+  if (status === 'SUSPENDED' || status === 'INACTIVE') where.push('u.is_active = 0');
   if (search) {
     params.push(`%${search.toLowerCase()}%`);
     where.push(`(lower(u.full_name) LIKE $${params.length} OR lower(u.email) LIKE $${params.length} OR u.mobile LIKE $${params.length})`);
@@ -162,10 +162,17 @@ async function setUserActive(userId, active, reason, adminId) {
   const before = await query('SELECT user_id, is_active, full_name FROM users WHERE user_id = $1', [userId]);
   if (!before.rows.length) throw httpError(404, 'User not found.');
 
+  const activeInt = active ? 1 : 0;
   const r = await query(
-    `UPDATE users SET is_active = $1 WHERE user_id = $2
-     RETURNING user_id, full_name, is_active`,
-    [active, userId]
+    `UPDATE users
+     SET is_active = $1,
+         suspended_at = CASE WHEN $1 = 0 THEN CURRENT_TIMESTAMP ELSE NULL END,
+         suspended_by = CASE WHEN $1 = 0 THEN $2 ELSE NULL END,
+         suspension_reason = CASE WHEN $1 = 0 THEN $3 ELSE NULL END,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE user_id = $4
+     RETURNING user_id, full_name, is_active, suspended_at, suspension_reason`,
+    [activeInt, adminId, reason || null, userId]
   );
 
   await query(

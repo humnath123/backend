@@ -85,7 +85,7 @@ const privacyBody = Joi.object({
 // ----------------------------------------------------------- support --------
 
 const ticketBody = Joi.object({
-  category: Joi.string().valid('ACCOUNT', 'DONATION', 'REQUEST', 'APP', 'CERTIFICATE', 'OTHER').default('OTHER'),
+  category: Joi.string().valid('ACCOUNT', 'DONATION', 'REQUEST', 'APP', 'CERTIFICATE', 'COMPLAINT', 'OTHER').default('OTHER'),
   subject: Joi.string().trim().min(4).max(200).required(),
   description: Joi.string().trim().min(10).max(5000).required(),
   priority: Joi.string().valid('LOW', 'NORMAL', 'HIGH', 'URGENT').default('NORMAL'),
@@ -387,6 +387,91 @@ const networkQuery = Joi.object({
   surplusOnly: Joi.boolean().default(true),
 });
 
+// ------------------------------------------------ gap-fill schemas ----------
+
+const hospitalIssueBody = Joi.object({
+  requestId: id,
+  bloodGroup: bloodGroup.required(),
+  component: component.default('WHOLE_BLOOD'),
+  units: Joi.number().integer().min(1).max(50).required(),
+  patientName: Joi.string().trim().min(2).max(200).required(),
+  ward: Joi.string().trim().max(100).allow('', null),
+  issuedTo: Joi.string().trim().max(200).allow('', null),
+  crossmatchRef: Joi.string().trim().max(100).allow('', null),
+  notes: Joi.string().trim().max(500).allow('', null),
+});
+
+const hospitalCollectionBody = Joi.object({
+  donorUserId: id,
+  bloodGroup: bloodGroup.required(),
+  component: component.default('WHOLE_BLOOD'),
+  units: Joi.number().integer().min(1).max(10).default(1),
+  addToInventory: Joi.boolean().default(true),
+  expiryDate: isoDate,
+  notes: Joi.string().trim().max(500).allow('', null),
+});
+
+const hospitalRequestUpdate = Joi.object({
+  status: Joi.string().valid(
+    'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'SEARCHING_INVENTORY',
+    'SEARCHING_DONORS', 'DONOR_FOUND', 'BLOOD_RESERVED', 'DELIVERED', 'COMPLETED'
+  ).required(),
+  note: Joi.string().trim().max(300).allow('', null),
+});
+
+const bbIssueBody = Joi.object({
+  unitId: id.required(),
+  requestId: id,
+  hospitalId: id,
+  recipientName: Joi.string().trim().max(200).allow('', null),
+  dispatchMethod: Joi.string().valid('PICKUP', 'COURIER', 'AMBULANCE', 'INTERNAL').default('COURIER'),
+  driverName: Joi.string().trim().max(200).allow('', null),
+  driverPhone: phone.allow('', null),
+  vehicleNumber: Joi.string().trim().max(50).allow('', null),
+  notes: Joi.string().trim().max(500).allow('', null),
+});
+
+const donorScreeningBody = Joi.object({
+  healthScreeningStatus: Joi.string().valid('PENDING', 'CLEARED', 'DEFERRED', 'EXPIRED').required(),
+  deferralReason: Joi.string().trim().max(500).allow('', null),
+  deferralUntil: isoDate.allow(null),
+});
+
+const ngoFinanceBody = Joi.object({
+  campId: id,
+  entryType: Joi.string().valid('INCOME', 'EXPENSE').required(),
+  category: Joi.string().trim().min(2).max(80).required(),
+  amount: Joi.number().positive().max(100000000).required(),
+  currency: Joi.string().trim().max(10).default('NPR'),
+  sourceOrPayee: Joi.string().trim().max(200).allow('', null),
+  description: Joi.string().trim().max(500).allow('', null),
+  entryDate: isoDate,
+});
+
+const volunteerUpdateBody = Joi.object({
+  role: Joi.string().trim().max(40),
+  hoursLogged: Joi.number().min(0).max(500),
+  status: Joi.string().valid('INVITED', 'ACTIVE', 'REMOVED'),
+}).min(1);
+
+const campUpdateBody = Joi.object({
+  title: Joi.string().trim().min(3).max(200),
+  description: Joi.string().trim().max(2000).allow('', null),
+  bannerUrl: Joi.string().max(1000).allow('', null),
+  campDate: isoDate,
+  startTime: Joi.string().trim().max(10),
+  endTime: Joi.string().trim().max(10),
+  venue: Joi.string().trim().max(300),
+  capacity: Joi.number().integer().min(1).max(5000),
+  status: Joi.string().valid('DRAFT', 'PUBLISHED', 'ONGOING', 'COMPLETED', 'CANCELLED'),
+}).min(1);
+
+const campNotifyBody = Joi.object({
+  title: Joi.string().trim().min(3).max(200).required(),
+  body: Joi.string().trim().min(3).max(2000).required(),
+  audience: Joi.string().valid('ALL', 'REGISTRANTS', 'VOLUNTEERS').default('ALL'),
+});
+
 module.exports = {
   BLOOD_GROUPS,
   COMPONENTS,
@@ -441,4 +526,13 @@ module.exports = {
   forecastQuery,
   nearbyQuery,
   networkQuery,
+  hospitalIssueBody,
+  hospitalCollectionBody,
+  hospitalRequestUpdate,
+  bbIssueBody,
+  donorScreeningBody,
+  ngoFinanceBody,
+  volunteerUpdateBody,
+  campUpdateBody,
+  campNotifyBody,
 };

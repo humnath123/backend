@@ -38,6 +38,46 @@ router.get(
   })
 );
 
+router.put(
+  '/profile',
+  handle(async (req, res) => {
+    const ngo = await resolveNgo(req);
+    const allowed = {
+      name: 'name',
+      phone: 'phone',
+      website: 'website',
+      description: 'description',
+      street: 'street',
+      organizesCamps: 'organizes_camps',
+      providesTransport: 'provides_transport',
+      volunteers: 'volunteers',
+      vehicles: 'vehicles',
+    };
+
+    const fields = [];
+    const params = [];
+    Object.entries(allowed).forEach(([key, col]) => {
+      if (req.body[key] !== undefined) {
+        const val = ['organizesCamps', 'providesTransport'].includes(key) ? (req.body[key] ? 1 : 0) : req.body[key];
+        params.push(val);
+        fields.push(`${col} = $${params.length}`);
+      }
+    });
+
+    if (!fields.length) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Nothing to update.' });
+    }
+
+    params.push(ngo.id);
+    const row = await query(
+      `UPDATE ngos SET ${fields.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = $${params.length}
+       RETURNING id, name, phone, website, description, street, organizes_camps, provides_transport, volunteers, vehicles`,
+      params
+    );
+    ok(res, row.rows[0], 'NGO profile updated');
+  })
+);
+
 // ------------------------------------------------------------------ camps ---
 
 router.get(
@@ -72,6 +112,101 @@ router.put(
   })
 );
 
+router.patch(
+  '/camps/:id',
+  validateParams(V.idParam),
+  validateBody(V.campUpdateBody),
+  handle(async (req, res) => {
+    const ngo = await resolveNgo(req);
+    await NgoOrg.assertCampOwned(ngo, req.validated.params.id);
+
+    const map = {
+      title: 'title',
+      description: 'description',
+      bannerUrl: 'banner_url',
+      campDate: 'camp_date',
+      startTime: 'start_time',
+      endTime: 'end_time',
+      venue: 'venue',
+      capacity: 'capacity',
+      status: 'status',
+    };
+
+    const fields = [];
+    const params = [];
+    Object.entries(map).forEach(([k, col]) => {
+      if (req.body[k] !== undefined) {
+        params.push(req.body[k]);
+        fields.push(`${col} = $${params.length}`);
+      }
+    });
+    params.push(req.validated.params.id);
+    const r = await query(
+      `UPDATE donation_camps SET ${fields.join(', ')}, updated_at = CURRENT_TIMESTAMP
+       WHERE camp_id = $${params.length} RETURNING *`,
+      params
+    );
+    ok(res, r.rows[0], 'Camp updated');
+  })
+);
+
+router.get(
+  '/camps/:id/share',
+  validateParams(V.idParam),
+  handle(async (req, res) => {
+    const ngo = await resolveNgo(req);
+    await NgoOrg.assertCampOwned(ngo, req.validated.params.id);
+    const r = await query(
+      `SELECT camp_id, title, description, banner_url, camp_date, start_time, end_time, venue, address
+       FROM donation_camps WHERE camp_id = $1`,
+      [req.validated.params.id]
+    );
+    const camp = r.rows[0];
+    const base = process.env.APP_BASE_URL || 'http://localhost:3000';
+    const shareUrl = `${base}/camps/${camp.camp_id}`;
+    ok(res, {
+      ...camp,
+      shareUrl,
+      shareText: `Join "${camp.title}" blood donation camp at ${camp.venue} on ${String(camp.camp_date).slice(0, 10)}. Register: ${shareUrl}`,
+    }, 'Camp share details retrieved');
+  })
+);
+
+router.post(
+  '/camps/:id/notify',
+  validateParams(V.idParam),
+  validateBody(V.campNotifyBody),
+  handle(async (req, res) => {
+    const ngo = await resolveNgo(req);
+    await NgoOrg.assertCampOwned(ngo, req.validated.params.id);
+    const campId = req.validated.params.id;
+    const audience = req.body.audience || 'ALL';
+
+    const userIds = new Set();
+    if (audience === 'ALL' || audience === 'REGISTRANTS') {
+      const regs = await query(`SELECT user_id FROM camp_registrations WHERE COALESCE(camp_id, event_id) = $1`, [campId]);
+      regs.rows.forEach((r) => userIds.add(r.user_id));
+    }
+    if (audience === 'ALL' || audience === 'VOLUNTEERS') {
+      const vols = await query(`SELECT user_id FROM camp_volunteers WHERE camp_id = $1 AND status = 'ACTIVE'`, [campId]);
+      vols.rows.forEach((r) => userIds.add(r.user_id));
+    }
+
+    let sent = 0;
+    for (const uid of userIds) {
+      const ins = await query(
+        `INSERT INTO notifications (user_id, type, title, body, priority, data)
+         VALUES ($1, 'CAMP_UPDATE', $2, $3, 'NORMAL', $4::jsonb)
+         RETURNING notification_id`,
+        [uid, req.body.title, req.body.body, JSON.stringify({ campId })]
+      ).catch(() => ({ rowCount: 0 }));
+      if (ins.rowCount) sent += 1;
+    }
+
+    ok(res, { campId, targeted: userIds.size, sent }, `Sent ${sent} notification(s)`);
+  })
+);
+
 // ------------------------------------------------------------- volunteers ---
 
 router.get(
@@ -95,6 +230,21 @@ router.post(
   })
 );
 
+router.patch(
+  '/camps/:id/volunteers/:volunteerId',
+  validateBody(V.volunteerUpdateBody),
+  handle(async (req, res) => {
+    const ngo = await resolveNgo(req);
+    const campId = parseInt(req.params.id, 10);
+    const volunteerId = parseInt(req.params.volunteerId, 10);
+    if (!Number.isInteger(campId) || !Number.isInteger(volunteerId)) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Invalid camp or volunteer id.' });
+    }
+    const row = await NgoOrg.updateVolunteer(ngo, campId, volunteerId, req.body);
+    ok(res, row, 'Volunteer updated');
+  })
+);
+
 router.delete(
   '/camps/:id/volunteers/:volunteerId',
   handle(async (req, res) => {
@@ -106,6 +256,56 @@ router.delete(
 
     const row = await NgoOrg.removeVolunteer(ngo, parseInt(req.params.id, 10), volunteerId);
     ok(res, row, 'Volunteer removed');
+  })
+);
+
+router.post(
+  '/camps/:id/volunteers/:volunteerId/certificate',
+  handle(async (req, res) => {
+    const ngo = await resolveNgo(req);
+    const campId = parseInt(req.params.id, 10);
+    const volunteerId = parseInt(req.params.volunteerId, 10);
+    if (!Number.isInteger(campId) || !Number.isInteger(volunteerId)) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Invalid camp or volunteer id.' });
+    }
+    const cert = await NgoOrg.issueVolunteerCertificate(ngo, campId, volunteerId, req.user.id);
+    ok(res, cert, 'Volunteer certificate issued', 201);
+  })
+);
+
+router.get(
+  '/camps/:id/certificates',
+  validateParams(V.idParam),
+  handle(async (req, res) => {
+    const ngo = await resolveNgo(req);
+    const certs = await NgoOrg.listVolunteerCertificates(ngo, req.validated.params.id);
+    ok(res, certs, 'Volunteer certificates retrieved');
+  })
+);
+
+// ------------------------------------------------------------- camp donors --
+
+router.get(
+  '/camps/:id/donors',
+  validateParams(V.idParam),
+  handle(async (req, res) => {
+    const ngo = await resolveNgo(req);
+    const rows = await NgoOrg.listCampDonors(ngo, req.validated.params.id);
+    ok(res, rows, 'Camp donors retrieved');
+  })
+);
+
+router.post(
+  '/camps/:id/donors',
+  validateParams(V.idParam),
+  handle(async (req, res) => {
+    const ngo = await resolveNgo(req);
+    const userId = parseInt(req.body.userId, 10);
+    if (!Number.isInteger(userId) || userId < 1) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Valid userId is required.' });
+    }
+    const row = await NgoOrg.registerCampDonor(ngo, req.validated.params.id, userId);
+    ok(res, row, 'Donor registered for camp', 201);
   })
 );
 
@@ -238,17 +438,31 @@ router.get(
       }, 'No financial data to report');
     }
 
-    const camps = await NgoOrg.listCamps(ngo, { limit: 200, offset: 0 });
-
+    const summary = await NgoOrg.financeSummary(ngo.id);
     ok(res, {
       fundraisingEnabled: true,
-      camps: camps.rows.map((camp) => ({
-        campId: camp.camp_id,
-        title: camp.title,
-        date: camp.camp_date,
-      })),
-      note: 'Donation amounts are recorded outside eBlood; this report lists the camps they relate to.',
-    }, 'Financial summary retrieved');
+      ...summary,
+    }, 'Financial transparency report retrieved');
+  })
+);
+
+router.post(
+  '/finances',
+  validateBody(V.ngoFinanceBody),
+  handle(async (req, res) => {
+    const ngo = await resolveNgo(req);
+    const platformOps = require('../Models/platformOps');
+    const enabled = await platformOps.getSetting('ngo_fundraising_enabled', false);
+    if (!enabled) {
+      return res.status(403).json({
+        status: 'error',
+        code: 403,
+        message: 'Fundraising is disabled by platform settings.',
+      });
+    }
+
+    const row = await NgoOrg.addFinanceEntry(ngo.id, req.user.id, req.body);
+    ok(res, row, 'Financial entry recorded', 201);
   })
 );
 

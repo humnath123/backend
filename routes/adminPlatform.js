@@ -7,6 +7,7 @@ const V = require('../Validators/dashboards');
 const Platform = require('../Models/platformOps');
 const Support = require('../Models/support');
 const { computeForecasts } = require('../services/forecasting');
+const { query } = require('../Database/pg.js');
 const { ok, paged, parsePaging, handle } = require('../Utils/responses');
 
 /**
@@ -199,6 +200,115 @@ router.post(
       district: req.body.district || null,
     });
     ok(res, result, 'Forecast generated');
+  })
+);
+
+// --------------------------------------------------- emergency monitor -----
+
+router.get(
+  '/platform/emergencies',
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const page = parsePaging(req, 50);
+    const [requests, broadcasts] = await Promise.all([
+      query(
+        `SELECT br.request_id, br.patient_name, br.blood_group, br.component, br.units_requested,
+                br.status, br.required_date, br.created_at, h.name AS hospital_name
+         FROM blood_requests br
+         LEFT JOIN hospitals h ON h.id = br.hospital_id
+         WHERE br.priority = 'EMERGENCY'
+           AND br.status NOT IN ('COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED')
+         ORDER BY br.created_at DESC
+         LIMIT $1 OFFSET $2`,
+        [page.limit, page.offset]
+      ),
+      query(
+        `SELECT eb.*,
+                (SELECT COUNT(*)::int FROM emergency_broadcast_recipients r WHERE r.broadcast_id = eb.id) AS total_sent,
+                (SELECT COUNT(*)::int FROM emergency_broadcast_recipients r WHERE r.broadcast_id = eb.id AND r.status = 'ACCEPTED') AS accepted_count
+         FROM emergency_broadcasts eb
+         WHERE eb.status = 'ACTIVE'
+         ORDER BY eb.created_at DESC
+         LIMIT 50`
+      ),
+    ]);
+
+    ok(res, {
+      emergencyRequests: requests.rows,
+      activeBroadcasts: broadcasts.rows,
+    }, 'Active emergencies retrieved');
+  })
+);
+
+router.patch(
+  '/platform/blood-requests/:id/status',
+  validateParams(V.idParam),
+  validateBody(V.hospitalRequestUpdate),
+  handle(async (req, res) => {
+    const requestId = req.validated.params.id;
+    const cur = await query('SELECT request_id, status FROM blood_requests WHERE request_id = $1', [requestId]);
+    if (!cur.rows.length) {
+      return res.status(404).json({ status: 'error', code: 404, message: 'Blood request not found.' });
+    }
+    const prev = cur.rows[0].status;
+    const updated = await query(
+      `UPDATE blood_requests SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE request_id = $2 RETURNING *`,
+      [req.body.status, requestId]
+    );
+    await query(
+      `INSERT INTO blood_request_status_history (request_id, from_status, to_status, actor_id, actor_role, note)
+       VALUES ($1, $2, $3, $4, 'ADMIN', $5)`,
+      [requestId, prev, req.body.status, req.user.id, req.body.note || 'Updated by admin']
+    ).catch(() => {});
+    ok(res, updated.rows[0], `Request moved to ${req.body.status}`);
+  })
+);
+
+// --------------------------------------------------- campaigns & events ----
+
+router.get(
+  '/platform/campaigns',
+  validateQuery(V.pagingQuery),
+  handle(async (req, res) => {
+    const page = parsePaging(req, 50);
+    const [camps, orgCampaigns] = await Promise.all([
+      query(
+        `SELECT dc.camp_id, dc.title, dc.camp_date, dc.venue, dc.organizer_type,
+                dc.status, dc.approval_status, dc.capacity, u.full_name AS organizer_name
+         FROM donation_camps dc
+         LEFT JOIN users u ON u.user_id = dc.organizer_id
+         ORDER BY dc.created_at DESC
+         LIMIT $1 OFFSET $2`,
+        [page.limit, page.offset]
+      ),
+      query(
+        `SELECT oc.id, oc.title, oc.status, oc.starts_at, oc.ends_at, oc.target_participants,
+                COALESCE(oa.name, o.name) AS organization_name
+         FROM org_campaigns oc
+         LEFT JOIN org_accounts oa ON oa.id = oc.organization_id
+         LEFT JOIN organizations o ON o.org_id = oc.organization_id
+         ORDER BY oc.created_at DESC
+         LIMIT $1 OFFSET $2`,
+        [page.limit, page.offset]
+      ),
+    ]);
+
+    ok(res, {
+      donationCamps: camps.rows,
+      organizationCampaigns: orgCampaigns.rows,
+    }, 'Platform campaigns and events retrieved');
+  })
+);
+
+// --------------------------------------------------- complaint reply -------
+
+router.post(
+  '/platform/complaints/:id/reply',
+  validateParams(V.idParam),
+  validateBody(V.ticketMessageBody),
+  handle(async (req, res) => {
+    const row = await Support.addStaffMessage(req.validated.params.id, req.user.id, req.body.body);
+    ok(res, row, 'Staff reply added', 201);
   })
 );
 

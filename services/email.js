@@ -140,6 +140,13 @@ function render(template, data = {}) {
         ['Location', data.location],
         ['Device', data.device]
       ], highlight: 'If this was not you, please secure your account immediately', highlightKind: 'error' }) };
+    case 'admin_otp':
+      return { subject: 'eBlood – Admin Login OTP', ...renderEmail({ label: 'ADMIN OTP', heading: 'Admin Login Verification Code', name: data.name, message: `Your one-time verification code for admin login is:`, details: [
+        ['Verification Code', data.code],
+        ['Expires In', '5 minutes'],
+        ['Login Time', data.time],
+        ['IP Address', data.ip]
+      ], highlight: 'Do not share this code with anyone. eBlood will never ask for your OTP.', highlightKind: 'success' }) };
     default:
       return { subject: data.subject || 'eBlood notification', ...renderEmail({ label: 'NOTIFICATION', heading: data.heading || 'eBlood Notification', name: data.name, message: data.body || '', button: data.link ? { href: data.link, text: data.buttonText || 'View' } : null }) };
   }
@@ -208,51 +215,58 @@ async function sentToday() {
 }
 
 async function processQueue() {
-  if (await sentToday() >= DAILY_LIMIT) return; // hold until tomorrow
-  const q = await pool.query(
-    `SELECT * FROM email_queue WHERE status='QUEUED' AND available_at <= CURRENT_TIMESTAMP ORDER BY id ASC LIMIT 20`
-  );
-  for (const job of q.rows) {
-    if (!job.essential && await isUnsubscribed(job.to_email)) {
-      await pool.query(`UPDATE email_queue SET status='SKIPPED' WHERE id=$1`, [job.id]);
-      continue;
+  try {
+    if (await sentToday() >= DAILY_LIMIT) return;
+    const q = await pool.query(
+      `SELECT * FROM email_queue WHERE status='QUEUED' AND available_at <= CURRENT_TIMESTAMP ORDER BY id ASC LIMIT 20`
+    );
+    for (const job of q.rows) {
+      if (!job.essential && await isUnsubscribed(job.to_email)) {
+        await pool.query(`UPDATE email_queue SET status='SKIPPED' WHERE id=$1`, [job.id]);
+        continue;
+      }
+      try {
+        const provider = await sendNow(job.to_email, job.subject, (job.data || {}).html || '', (job.data || {}).text || '');
+        await pool.query(`UPDATE email_queue SET status='SENT', attempts=attempts+1 WHERE id=$1`, [job.id]);
+        await pool.query(`INSERT INTO email_log (to_email, subject, template, status, provider, dedupe_key) VALUES ($1,$2,$3,'SENT',$4,$5) ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, [job.to_email, job.subject, job.template, provider, job.dedupe_key]);
+      } catch (e) {
+        const attempts = job.attempts + 1;
+        const status = attempts >= MAX_ATTEMPTS ? 'FAILED' : 'QUEUED';
+        const backoff = new Date(Date.now() + Math.min(60000 * attempts, 3600000));
+        await pool.query(`UPDATE email_queue SET status=$1, attempts=$2, available_at=$3, last_error=$4 WHERE id=$5`, [status, attempts, backoff, e.message.slice(0, 300), job.id]);
+        await pool.query(`INSERT INTO email_log (to_email, subject, template, status, provider, error) VALUES ($1,$2,$3,$4,'ERROR',$5)`, [job.to_email, job.subject, job.template, status, e.message.slice(0, 300)]);
+      }
     }
-    try {
-      const provider = await sendNow(job.to_email, job.subject, (job.data || {}).html || '', (job.data || {}).text || '');
-      await pool.query(`UPDATE email_queue SET status='SENT', attempts=attempts+1 WHERE id=$1`, [job.id]);
-      await pool.query(`INSERT INTO email_log (to_email, subject, template, status, provider, dedupe_key) VALUES ($1,$2,$3,'SENT',$4,$5) ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, [job.to_email, job.subject, job.template, provider, job.dedupe_key]);
-    } catch (e) {
-      const attempts = job.attempts + 1;
-      const status = attempts >= MAX_ATTEMPTS ? 'FAILED' : 'QUEUED';
-      const backoff = new Date(Date.now() + Math.min(60000 * attempts, 3600000));
-      await pool.query(`UPDATE email_queue SET status=$1, attempts=$2, available_at=$3, last_error=$4 WHERE id=$5`, [status, attempts, backoff, e.message.slice(0, 300), job.id]);
-      await pool.query(`INSERT INTO email_log (to_email, subject, template, status, provider, error) VALUES ($1,$2,$3,$4,'ERROR',$5)`, [job.to_email, job.subject, job.template, status, e.message.slice(0, 300)]);
-    }
+  } catch (e) {
+    console.error('processQueue DB error:', e.message);
   }
 }
 
-// Send due event reminders; skip/cancel for cancelled events or registrations.
 async function processReminders() {
-  const due = await pool.query(
-    `SELECT * FROM event_reminders WHERE status='SCHEDULED' AND remind_at <= CURRENT_TIMESTAMP ORDER BY id LIMIT 50`
-  );
-  for (const rem of due.rows) {
-    const ev = await pool.query('SELECT title, date, start_time, end_time, venue, organizer, status FROM events WHERE event_id=$1', [rem.event_id]);
-    const reg = await pool.query('SELECT status FROM camp_registrations WHERE event_id=$1 AND user_id=$2', [rem.event_id, rem.user_id]);
-    const cancelled = !ev.rows.length || ev.rows[0].status === 'CANCELLED' || (reg.rows.length && reg.rows[0].status === 'CANCELLED');
-    if (cancelled) {
-      await pool.query(`UPDATE event_reminders SET status='CANCELLED' WHERE id=$1`, [rem.id]);
-      continue;
+  try {
+    const due = await pool.query(
+      `SELECT * FROM event_reminders WHERE status='SCHEDULED' AND remind_at <= CURRENT_TIMESTAMP ORDER BY id LIMIT 50`
+    );
+    for (const rem of due.rows) {
+      const ev = await pool.query('SELECT title, date, start_time, end_time, venue, organizer, status FROM events WHERE event_id=$1', [rem.event_id]);
+      const reg = await pool.query('SELECT status FROM camp_registrations WHERE event_id=$1 AND user_id=$2', [rem.event_id, rem.user_id]);
+      const cancelled = !ev.rows.length || ev.rows[0].status === 'CANCELLED' || (reg.rows.length && reg.rows[0].status === 'CANCELLED');
+      if (cancelled) {
+        await pool.query(`UPDATE event_reminders SET status='CANCELLED' WHERE id=$1`, [rem.id]);
+        continue;
+      }
+      const e = ev.rows[0];
+      const data = {
+        color: '#1976d2', label: 'REMINDER', subject: 'Reminder: ' + e.title,
+        userName: rem.email, eventName: e.title, organizer: e.organizer,
+        dayDate: new Date(e.date).toISOString().slice(0, 10), time: `${e.start_time || ''} - ${e.end_time || ''}`,
+        venue: e.venue, viewLink: `${process.env.APP_BASE_URL}/events/${rem.event_id}`, mapLink: '#',
+      };
+      await enqueue({ to: rem.email, template: 'event', data, essential: true, dedupeKey: `rem:${rem.event_id}:${rem.user_id}:${rem.kind}` });
+      await pool.query(`UPDATE event_reminders SET status='SENT' WHERE id=$1`, [rem.id]);
     }
-    const e = ev.rows[0];
-    const data = {
-      color: '#1976d2', label: 'REMINDER', subject: 'Reminder: ' + e.title,
-      userName: rem.email, eventName: e.title, organizer: e.organizer,
-      dayDate: new Date(e.date).toISOString().slice(0, 10), time: `${e.start_time || ''} - ${e.end_time || ''}`,
-      venue: e.venue, viewLink: `${process.env.APP_BASE_URL}/events/${rem.event_id}`, mapLink: '#',
-    };
-    await enqueue({ to: rem.email, template: 'event', data, essential: true, dedupeKey: `rem:${rem.event_id}:${rem.user_id}:${rem.kind}` });
-    await pool.query(`UPDATE event_reminders SET status='SENT' WHERE id=$1`, [rem.id]);
+  } catch (e) {
+    console.error('processReminders DB error:', e.message);
   }
 }
 
@@ -260,12 +274,23 @@ let started = false;
 function startWorker() {
   if (started) return;
   started = true;
-  processQueue().catch((e) => console.error('email worker error:', e.message));
-  processReminders().catch((e) => console.error('reminder worker error:', e.message));
+  processQueue().catch((e) => console.error('email worker init error:', e.message));
+  processReminders().catch((e) => console.error('reminder worker init error:', e.message));
   setInterval(() => {
     processQueue().catch((e) => console.error('email worker error:', e.message));
     processReminders().catch((e) => console.error('reminder worker error:', e.message));
   }, 15000);
 }
 
-module.exports = { enqueue, sendImmediate, sendNow, processQueue, processReminders, startWorker, isUnsubscribed, render, DAILY_LIMIT };
+module.exports = {
+  enqueue,
+  sendImmediate,
+  sendNow,
+  processQueue,
+  processReminders,
+  startWorker,
+  isUnsubscribed,
+  render,
+  sentToday,
+  DAILY_LIMIT,
+};

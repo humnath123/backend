@@ -61,6 +61,7 @@ const ngoRouter = require('../routes/ngo');
 const organizationRouter = require('../routes/organization');
 const adminPlatformRouter = require('../routes/adminPlatform');
 const differentiatorsRouter = require('../routes/differentiators');
+const preferencesRouter = require('../routes/preferences');
 
 const app = express();
 
@@ -153,6 +154,7 @@ app.use('/api/admin', adminPlatformRouter);
 app.use('/api', patientRouter);
 app.use('/api', supportRouter);
 app.use('/api', differentiatorsRouter);
+app.use('/api', preferencesRouter);
 
 // Root route
 app.get('/', (req, res) => {
@@ -196,11 +198,13 @@ app.use('/api-docs', swaggerUi.serve, (req, res, next) => {
 const logoPath = require('path').join(__dirname, '..', 'assets', 'eblood-logo.png');
 app.get('/logo.png', (req, res) => res.sendFile(logoPath));
 
-// Browsers request this automatically; serve the brand mark rather than a 404.
+// Browsers request this automatically. Served from a purpose-built 64x64 icon
+// (5.6 KB) rather than the full-size logo, which is 488 KB.
+const faviconPath = require('path').join(__dirname, '..', 'assets', 'favicon-64.png');
 app.get('/favicon.ico', (req, res) => {
   res.set('Content-Type', 'image/png');
-  res.set('Cache-Control', 'public, max-age=86400');
-  res.sendFile(logoPath);
+  res.set('Cache-Control', 'public, max-age=604800');
+  res.sendFile(faviconPath);
 });
 app.get('/admin', (req, res) => { res.set('Cache-Control', 'no-store'); res.sendFile(require('path').join(__dirname, '..', 'public', 'admin.html')); });
 

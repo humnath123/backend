@@ -5,6 +5,7 @@ const Organization = require('../Models/organizations');
 const User = require('../Models/users');
 const { auth, checkRole } = require('../Middleware/auth');
 const bcrypt = require('bcryptjs');
+const pool = require('../Database/pg.js').getPool();
 
 router.use(auth);
 router.use(checkRole('ADMIN'));
@@ -354,12 +355,18 @@ router.get(
     try {
       const pool = require('../Database/pg.js').getPool();
       const {
-        page = 1, limit = 20, role, search
+        page = 1, limit = 20, role, search, status
       } = req.query;
 
       const where = [];
       const params = [];
       let paramCount = 0;
+
+      if (status) {
+        paramCount++;
+        if (status === 'ACTIVE') where.push('is_active = 1');
+        else if (status === 'SUSPENDED') where.push('is_active = 0');
+      }
 
       if (role) {
         paramCount++;
@@ -379,7 +386,7 @@ router.get(
 
       const r = await pool.query(
         `SELECT user_id, full_name, email, role, mobile, district, blood_group,
-                available_to_donate, last_donation_date, created_at
+                available_to_donate, last_donation_date, is_active, suspended_at, suspension_reason, created_at
          FROM users ${whereSql}
          ORDER BY created_at DESC
          LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}`,
@@ -401,6 +408,7 @@ router.get(
           users: r.rows.map(u => ({
             ...u,
             last_donation_date: u.last_donation_date ? new Date(u.last_donation_date).toISOString() : null,
+            suspended_at: u.suspended_at ? new Date(u.suspended_at).toISOString() : null,
             created_at: u.created_at ? new Date(u.created_at).toISOString() : null
           })),
           total,
@@ -428,20 +436,22 @@ router.put(
   '/users/:id/role',
   [
     param('id').isInt().withMessage('Valid user ID required'),
-    body('role').isIn(['1', '2', '3', '4', '5']).withMessage('Valid role ID required'),
+    body('role').isIn(['1', '2', '3', '4', '5', '6', '7']).withMessage('Valid role ID required'),
   ],
   async (req, res) => {
     try {
       const userId = parseInt(req.params.id);
       const roleId = parseInt(req.body.role);
 
-      // Valid role IDs: 1=ADMIN, 2=CUSTOMER, 3=HOSPITAL, 4=NGO, 5=BLOOD_BANK
+      // Valid role IDs: 1=ADMIN, 2=CUSTOMER, 3=HOSPITAL, 4=NGO, 5=BLOOD_BANK, 6=ORGANIZATION, 7=BUSINESS
       const roleNames = {
         1: 'ADMIN',
-        2: 'CUSTOMER', 
+        2: 'CUSTOMER',
         3: 'HOSPITAL',
         4: 'NGO',
-        5: 'BLOOD_BANK'
+        5: 'BLOOD_BANK',
+        6: 'ORGANIZATION',
+        7: 'BUSINESS'
       };
 
       if (!roleNames[roleId]) {
@@ -452,8 +462,8 @@ router.put(
         });
       }
 
-      // In production, would update user role in database
-      res.json({
+       await pool.query('UPDATE users SET role_id = $1, role = $2 WHERE user_id = $3', [roleId, roleNames[roleId], userId]);
+       res.json({
         status: 'success',
         code: 200,
         data: {
@@ -672,6 +682,226 @@ router.get(
         status: 'error',
         code: 500,
         message: 'Server error retrieving organization requests'
+      });
+    }
+  }
+);
+
+// @route   PUT /api/admin/users/:id/suspend
+// @desc    Suspend a user account
+// @access  Private (ADMIN only)
+router.put(
+  '/users/:id/suspend',
+  [
+    param('id').isInt().withMessage('Valid user ID required'),
+    body('reason').notEmpty().withMessage('Suspension reason is required'),
+    body('reason').isLength({ max: 500 }).withMessage('Reason must be less than 500 characters'),
+  ],
+  async (req, res) => {
+    try {
+      const userId = parseInt(req.params.id);
+      const { reason } = req.body;
+      const adminId = req.user.id;
+      const clientIp = req.ip || req.connection?.remoteAddress;
+
+      // Prevent self-suspension
+      if (userId === adminId) {
+        return res.status(400).json({
+          status: 'error',
+          code: 400,
+          message: 'You cannot suspend your own account'
+        });
+      }
+
+      // Get user before suspension
+      const user = await User.findByIdWithSuspension(userId);
+      if (!user) {
+        return res.status(404).json({
+          status: 'error',
+          code: 404,
+          message: 'User not found'
+        });
+      }
+
+      // Check if already suspended
+      if (!user.is_active) {
+        return res.status(409).json({
+          status: 'error',
+          code: 409,
+          message: 'User is already suspended'
+        });
+      }
+
+      // Store old values for audit log
+      const oldValues = {
+        is_active: user.is_active,
+        suspended_at: user.suspended_at,
+        suspended_by: user.suspended_by,
+        suspension_reason: user.suspension_reason
+      };
+
+      // Suspend user
+      await User.deactivateUser(userId, adminId, reason);
+
+      // Get updated user
+      const updatedUser = await User.findByIdWithSuspension(userId);
+      const newValues = {
+        is_active: updatedUser.is_active,
+        suspended_at: updatedUser.suspended_at,
+        suspended_by: updatedUser.suspended_by,
+        suspension_reason: updatedUser.suspension_reason
+      };
+
+      // Log admin action
+      await User.logAdminAction(adminId, 'USER_SUSPENDED', 'USER', userId, oldValues, newValues, clientIp);
+
+      res.json({
+        status: 'success',
+        code: 200,
+        data: {
+          userId: userId,
+          isActive: updatedUser.is_active,
+          suspendedAt: updatedUser.suspended_at,
+          suspendedBy: updatedUser.suspended_by,
+          suspensionReason: updatedUser.suspension_reason,
+          message: 'User suspended successfully'
+        },
+        message: 'User account has been suspended'
+      });
+    } catch (err) {
+      console.error('Suspend user error:', err);
+      res.status(500).json({
+        status: 'error',
+        code: 500,
+        message: 'Server error suspending user'
+      });
+    }
+  }
+);
+
+// @route   PUT /api/admin/users/:id/reactivate
+// @desc    Reactivate a suspended user account
+// @access  Private (ADMIN only)
+router.put(
+  '/users/:id/reactivate',
+  [
+    param('id').isInt().withMessage('Valid user ID required'),
+    body('reason').optional().isLength({ max: 500 }).withMessage('Reason must be less than 500 characters'),
+  ],
+  async (req, res) => {
+    try {
+      const userId = parseInt(req.params.id);
+      const { reason } = req.body;
+      const adminId = req.user.id;
+      const clientIp = req.ip || req.connection?.remoteAddress;
+
+      // Get user before reactivation
+      const user = await User.findByIdWithSuspension(userId);
+      if (!user) {
+        return res.status(404).json({
+          status: 'error',
+          code: 404,
+          message: 'User not found'
+        });
+      }
+
+      // Check if already active
+      if (user.is_active) {
+        return res.status(409).json({
+          status: 'error',
+          code: 409,
+          message: 'User is already active'
+        });
+      }
+
+      // Store old values for audit log
+      const oldValues = {
+        is_active: user.is_active,
+        suspended_at: user.suspended_at,
+        suspended_by: user.suspended_by,
+        suspension_reason: user.suspension_reason
+      };
+
+      // Reactivate user
+      await User.reactivateUser(userId);
+
+      // Get updated user
+      const updatedUser = await User.findByIdWithSuspension(userId);
+      const newValues = {
+        is_active: updatedUser.is_active,
+        suspended_at: updatedUser.suspended_at,
+        suspended_by: updatedUser.suspended_by,
+        suspension_reason: updatedUser.suspension_reason
+      };
+
+      // Log admin action
+      await User.logAdminAction(adminId, 'USER_REACTIVATED', 'USER', userId, oldValues, newValues, clientIp);
+
+      res.json({
+        status: 'success',
+        code: 200,
+        data: {
+          userId: userId,
+          isActive: updatedUser.is_active,
+          message: 'User reactivated successfully'
+        },
+        message: 'User account has been reactivated'
+      });
+    } catch (err) {
+      console.error('Reactivate user error:', err);
+      res.status(500).json({
+        status: 'error',
+        code: 500,
+        message: 'Server error reactivating user'
+      });
+    }
+  }
+);
+
+// @route   GET /api/admin/users/:id
+// @desc    Get user details with suspension info
+// @access  Private (ADMIN only)
+router.get(
+  '/users/:id',
+  [
+    param('id').isInt().withMessage('Valid user ID required'),
+  ],
+  async (req, res) => {
+    try {
+      const userId = parseInt(req.params.id);
+      const user = await User.findByIdWithSuspension(userId);
+      
+      if (!user) {
+        return res.status(404).json({
+          status: 'error',
+          code: 404,
+          message: 'User not found'
+        });
+      }
+
+      // Remove sensitive fields
+      delete user.password_hash;
+      delete user.token_version;
+      delete user.firebase_uid;
+
+      res.json({
+        status: 'success',
+        code: 200,
+        data: {
+          ...user,
+          created_at: user.created_at ? new Date(user.created_at).toISOString() : null,
+          updated_at: user.updated_at ? new Date(user.updated_at).toISOString() : null,
+          last_login: user.last_login ? new Date(user.last_login).toISOString() : null,
+          suspended_at: user.suspended_at ? new Date(user.suspended_at).toISOString() : null
+        },
+        message: 'User retrieved successfully'
+      });
+    } catch (err) {
+      console.error('Get user error:', err);
+      res.status(500).json({
+        status: 'error',
+        code: 500,
+        message: 'Server error retrieving user'
       });
     }
   }

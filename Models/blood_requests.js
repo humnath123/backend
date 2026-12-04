@@ -1,4 +1,5 @@
 const pool = require('../Database/pg.js').getPool();
+const BloodRequestHistory = require('./blood_request_history');
 
 /**
  * Blood Request model - manages the complete request state machine
@@ -122,7 +123,7 @@ async function create(data) {
         required_date, priority, contact, notes, status, created_by, created_at, updated_at
       ) VALUES (
         DEFAULT, $1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, $11, $12, $13, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        $9, $10, $11, $12, $13, $14, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
       ) RETURNING request_id, patient_name, blood_group, component, units_requested,
                 hospital_id, requested_by_role, location_latitude, location_longitude,
                 required_date, priority, contact, notes, status,

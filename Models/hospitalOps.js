@@ -637,6 +637,244 @@ async function analytics(hospitalId, days = 30) {
   };
 }
 
+// ------------------------------------------------------ requests & flow ----
+
+async function listRequests(hospitalId, { limit, offset, status, priority }) {
+  const params = [hospitalId];
+  const where = ['br.hospital_id = $1'];
+  if (status) {
+    params.push(status);
+    where.push(`br.status = $${params.length}`);
+  }
+  if (priority) {
+    params.push(priority);
+    where.push(`br.priority = $${params.length}`);
+  }
+
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const total = await query(`SELECT COUNT(*)::int AS total FROM blood_requests br ${whereSql}`, params);
+
+  params.push(limit, offset);
+  const rows = await query(
+    `SELECT br.*, u.full_name AS requester_name, u.mobile AS requester_mobile
+     FROM blood_requests br
+     LEFT JOIN users u ON u.user_id = br.created_by
+     ${whereSql}
+     ORDER BY CASE br.priority WHEN 'EMERGENCY' THEN 0 ELSE 1 END, br.created_at DESC
+     LIMIT $${params.length - 1} OFFSET $${params.length}`,
+    params
+  );
+
+  return { rows: rows.rows, total: total.rows[0].total };
+}
+
+async function updateRequestStatus(hospitalId, requestId, actorId, actorRole, { status, note }) {
+  return withTransaction(async (client) => {
+    const cur = await client.query(
+      'SELECT request_id, status FROM blood_requests WHERE request_id = $1 AND hospital_id = $2 FOR UPDATE',
+      [requestId, hospitalId]
+    );
+    if (!cur.rows.length) throw httpError(404, 'Blood request not found for this hospital.');
+
+    const prevStatus = cur.rows[0].status;
+    if (['CANCELLED', 'REJECTED', 'COMPLETED', 'EXPIRED'].includes(prevStatus)) {
+      throw httpError(409, `Request is already ${prevStatus.toLowerCase()}.`);
+    }
+
+    const r = await client.query(
+      `UPDATE blood_requests SET status = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE request_id = $2 RETURNING *`,
+      [status, requestId]
+    );
+
+    await client.query(
+      `INSERT INTO blood_request_status_history (request_id, from_status, to_status, actor_id, actor_role, note)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [requestId, prevStatus, status, actorId, actorRole || 'HOSPITAL', note || null]
+    ).catch(() => {});
+
+    return r.rows[0];
+  });
+}
+
+// ------------------------------------------------- collections & donations -
+
+async function listDonations(hospitalId, { limit, offset, status }) {
+  const params = [hospitalId];
+  const where = [
+    `(dr.hospital_org_id = $1 OR dr.hospital_org_id = (SELECT org_id FROM hospitals WHERE id = $1))`,
+  ];
+  if (status) {
+    params.push(status);
+    where.push(`dr.status = $${params.length}`);
+  }
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const total = await query(`SELECT COUNT(*)::int AS total FROM donation_records dr ${whereSql}`, params);
+
+  params.push(limit, offset);
+  const rows = await query(
+    `SELECT dr.*, u.full_name AS donor_name, u.mobile AS donor_mobile, u.email AS donor_email
+     FROM donation_records dr
+     LEFT JOIN users u ON u.user_id = dr.donor_user_id
+     ${whereSql}
+     ORDER BY dr.donation_date DESC
+     LIMIT $${params.length - 1} OFFSET $${params.length}`,
+    params
+  );
+
+  return { rows: rows.rows, total: total.rows[0].total };
+}
+
+async function recordCollection(hospitalId, actorId, data) {
+  return withTransaction(async (client) => {
+    const hosp = await client.query('SELECT id, org_id FROM hospitals WHERE id = $1', [hospitalId]);
+    if (!hosp.rows.length) throw httpError(404, 'Hospital not found.');
+
+    const hospitalOrgRef = hosp.rows[0].org_id || hospitalId;
+    const record = await client.query(
+      `INSERT INTO donation_records
+         (request_id, donor_user_id, hospital_org_id, blood_group, component, units,
+          donation_date, status, verified_by, verified_at, notes)
+       VALUES (NULL, $1, $2, $3, $4, $5, CURRENT_TIMESTAMP, 'COMPLETED', $6, CURRENT_TIMESTAMP, $7)
+       RETURNING *`,
+      [
+        data.donorUserId || null,
+        hospitalOrgRef,
+        data.bloodGroup,
+        data.component,
+        data.units,
+        actorId,
+        data.notes || null,
+      ]
+    );
+
+    if (data.donorUserId) {
+      await client.query(
+        `UPDATE users SET last_donation_date = CURRENT_DATE, available_to_donate = 0, updated_at = CURRENT_TIMESTAMP
+         WHERE user_id = $1`,
+        [data.donorUserId]
+      );
+      await client.query(
+        `UPDATE donor_profiles
+         SET total_donations = COALESCE(total_donations, 0) + 1,
+             last_donation_date = CURRENT_DATE,
+             next_eligible_date = CURRENT_DATE + 90,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE user_id = $1`,
+        [data.donorUserId]
+      ).catch(() => {});
+    }
+
+    if (data.addToInventory !== false) {
+      await client.query(
+        `INSERT INTO hospital_inventory
+           (hospital_id, blood_group, component, quantity, available_quantity, nearest_expiry_date, status)
+         VALUES ($1, $2, $3, $4, $4, $5, 'AVAILABLE')
+         ON CONFLICT (hospital_id, blood_group, component)
+         DO UPDATE SET quantity = hospital_inventory.quantity + EXCLUDED.quantity,
+                       available_quantity = hospital_inventory.available_quantity + EXCLUDED.available_quantity,
+                       nearest_expiry_date = LEAST(
+                         COALESCE(hospital_inventory.nearest_expiry_date, EXCLUDED.nearest_expiry_date),
+                         COALESCE(EXCLUDED.nearest_expiry_date, hospital_inventory.nearest_expiry_date)
+                       ),
+                       updated_at = CURRENT_TIMESTAMP`,
+        [hospitalId, data.bloodGroup, data.component, data.units, data.expiryDate || null]
+      );
+    }
+
+    return record.rows[0];
+  });
+}
+
+// ------------------------------------------------- blood issue/distribution -
+
+async function issueBlood(hospitalId, actorId, data) {
+  return withTransaction(async (client) => {
+    const stock = await client.query(
+      `SELECT id, available_quantity FROM hospital_inventory
+       WHERE hospital_id = $1 AND blood_group = $2 AND component = $3 AND status = 'AVAILABLE'
+       FOR UPDATE`,
+      [hospitalId, data.bloodGroup, data.component]
+    );
+
+    const available = stock.rows.length ? Number(stock.rows[0].available_quantity) : 0;
+    if (available < data.units) {
+      throw httpError(409, `Only ${available} unit(s) of ${data.bloodGroup} ${data.component} available to issue.`);
+    }
+
+    await client.query(
+      `UPDATE hospital_inventory
+       SET quantity = GREATEST(quantity - $1, 0),
+           available_quantity = available_quantity - $1,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $2`,
+      [data.units, stock.rows[0].id]
+    );
+
+    const issue = await client.query(
+      `INSERT INTO hospital_blood_issues
+         (hospital_id, request_id, blood_group, component, units, patient_name, ward, issued_to, crossmatch_ref, notes, issued_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING *`,
+      [
+        hospitalId,
+        data.requestId || null,
+        data.bloodGroup,
+        data.component,
+        data.units,
+        data.patientName,
+        data.ward || null,
+        data.issuedTo || null,
+        data.crossmatchRef || null,
+        data.notes || null,
+        actorId,
+      ]
+    );
+
+    await client.query(
+      `INSERT INTO audit_logs (entity_type, entity_id, action, changed_by, actor_id, change_date, new_values)
+       VALUES ('HOSPITAL_ISSUE', $1, 'BLOOD_ISSUED', $2, $2, CURRENT_TIMESTAMP, $3::jsonb)`,
+      [issue.rows[0].id, actorId, JSON.stringify({ bloodGroup: data.bloodGroup, component: data.component, units: data.units })]
+    ).catch(() => {});
+
+    return issue.rows[0];
+  });
+}
+
+async function listIssues(hospitalId, { limit, offset }) {
+  const total = await query('SELECT COUNT(*)::int AS total FROM hospital_blood_issues WHERE hospital_id = $1', [hospitalId]);
+  const rows = await query(
+    `SELECT i.*, u.full_name AS issued_by_name
+     FROM hospital_blood_issues i
+     LEFT JOIN users u ON u.user_id = i.issued_by
+     WHERE i.hospital_id = $1
+     ORDER BY i.issued_at DESC
+     LIMIT $2 OFFSET $3`,
+    [hospitalId, limit, offset]
+  );
+  return { rows: rows.rows, total: total.rows[0].total };
+}
+
+async function listCamps(hospitalId, { limit, offset }) {
+  const hosp = await query('SELECT user_id FROM hospitals WHERE id = $1', [hospitalId]);
+  const ownerUserId = hosp.rows[0]?.user_id || -1;
+  const total = await query(
+    `SELECT COUNT(*)::int AS total FROM donation_camps
+     WHERE participating_hospital_id = $1 OR (organizer_type = 'HOSPITAL' AND organizer_id = $2)`,
+    [hospitalId, ownerUserId]
+  );
+  const rows = await query(
+    `SELECT dc.*,
+            (SELECT COUNT(*)::int FROM camp_registrations cr WHERE COALESCE(cr.camp_id, cr.event_id) = dc.camp_id) AS registrations
+     FROM donation_camps dc
+     WHERE dc.participating_hospital_id = $1 OR (dc.organizer_type = 'HOSPITAL' AND dc.organizer_id = $2)
+     ORDER BY dc.camp_date DESC
+     LIMIT $3 OFFSET $4`,
+    [hospitalId, ownerUserId, limit, offset]
+  );
+  return { rows: rows.rows, total: total.rows[0].total };
+}
+
 module.exports = {
   listBranches,
   createBranch,
@@ -658,4 +896,11 @@ module.exports = {
   listPar,
   setPar,
   analytics,
+  listRequests,
+  updateRequestStatus,
+  listDonations,
+  recordCollection,
+  issueBlood,
+  listIssues,
+  listCamps,
 };
