@@ -24,6 +24,48 @@ Errors: 400 with `fieldErrors`. New hospitals are PENDING and cannot log in (403
 
 Source: sagautam5/local-states-nepal (verified 7/77/753/6743).
 
+## Dashboard routes
+
+123 endpoints across eight routers. All are authenticated unless noted; role guard is shown per router.
+
+| Mount | Router | Role guard | What it covers |
+|---|---|---|---|
+| `/api/customer/*`, `/api/support/*`, `/api/feedback`, `/api/faq`, `/api/network/*`, `/api/requests/:id/matches`, `/api/broadcasts/*` | [patient.js](routes/patient.js), [support.js](routes/support.js), [differentiators.js](routes/differentiators.js) | any signed-in user (except `/api/faq`) | saved hospitals, emergency contacts, appointments, privacy, activity, donor responses, nearby centres, eligibility, support tickets, feedback, FAQ, scored matching, network stock, broadcasts, signed donor identity |
+| `/api/hospital/*` | [hospital.js](routes/hospital.js) | `HOSPITAL`, `ADMIN` | profile, analytics, branches, staff + permissions + invites, appointment queue, transfers, stock alerts, par levels, CSV/JSON reports, scoped audit logs |
+| `/api/bloodbank/*` | [bloodbank.js](routes/bloodbank.js) | `BLOOD_BANK`, `ADMIN` | units + barcode/QR, status machine, expiring units, component summary, cold chain, crossmatch, reservations, hospital supply requests, transfers, audit trail, shortage forecast |
+| `/api/ngo/*` | [ngo.js](routes/ngo.js) | `NGO`, `ADMIN` | camps, volunteers, attendance, targets and progress, partnerships, analytics, CSV report, financial transparency |
+| `/api/organization/*` | [organization.js](routes/organization.js) | `ORGANIZATION`, `ADMIN` | members + bulk import, campaigns, participation, performance, impact/CSR report, bulk invitations, announcements |
+| `/api/admin/platform/*` | [adminPlatform.js](routes/adminPlatform.js) | `ADMIN` | accounts + suspension, notification templates, settings, complaints queue + escalations, system health, feedback summary, forecast run |
+
+### Conventions
+
+- Paged endpoints answer `{ status, code, data: { items: [...], pagination: { limit, offset, total, hasMore } }, message }`.
+- Ownership is always resolved from the JWT. Admin may target a tenant with `?hospitalId=`, `?bloodBankId=`, `?ngoId=` or `?organizationId=`.
+- Hospital staff permissions: the owner has `*`; `hospital_staff.permissions` holds strings such as `staff.manage`, `branches.manage`, `transfers.manage`, `inventory.manage`, `appointments.manage`, `profile.manage`.
+- Blood unit status follows a fixed matrix; an illegal transition answers 409 with `data.allowedTransitions`.
+- Reports accept `?format=csv` (default) or `?format=json`.
+
+### Migrations required by these routes
+
+Run in this order against the target database. Every file is additive and idempotent.
+
+```bash
+node scripts/migrate-foundation.js
+node migrate.js 20261203001_badges_gamification.sql
+node migrate.js 20261203002_ai_knowledge_base.sql
+node migrate.js 20261203003_admin_features.sql
+node migrate.js 20261203004_admin_otp_2fa.sql
+node migrate.js 20261203005_certificate_enhancements.sql
+node migrate.js 20261204001_patient_donor.sql
+node migrate.js 20261204002_hospital_ops.sql
+node migrate.js 20261204003_bloodbank_units.sql
+node migrate.js 20261204004_ngo_org_platform.sql
+```
+
+### Legacy note on inventory
+
+`blood_inventory` is blood-bank scoped (`blood_bank_id`, `group_name`, `component_type` with values `Whole Blood|PRBC|Platelets|FFP`). Hospitals hold stock in `hospital_inventory` (API components `WHOLE_BLOOD|RBC|PLATELETS|PLASMA`), and individual blood bank units live in `blood_units`. A blood bank keeps one `AGGREGATE` row per group and component in `blood_inventory` in sync so older endpoints keep returning correct numbers.
+
 ## Customer
 | GET | `/api/customer/me` | profile + totalDonations, lastDonationDate, nextEligibleDate |
 | PATCH | `/api/customer/availability` | { available: bool } |

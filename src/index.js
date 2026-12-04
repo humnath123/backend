@@ -42,11 +42,25 @@ const hospitalAdminRouter = require('../routes/hospital-admin');
 const orgsRouter = require('../routes/orgs');
 const locationsRouter = require('../routes/locations');
 const forgotPasswordRouter = require('../routes/forgot-password');
+const donorRouter = require('../routes/donor');
+const notificationsRouter = require('../routes/notifications');
+const adminAnalyticsRouter = require('../routes/adminAnalytics');
+const aiKnowledgeRouter = require('../routes/aiKnowledge');
+const localizationRouter = require('../routes/localization');
 const emailRouter = require('../routes/email');
+const adminPromoCodesRouter = require('../routes/adminPromoCodes');
 const emailService = require('../services/email');
 const availabilityRouter = require('../routes/availability');
 const deliveriesRouter = require('../routes/deliveries');
 const businessRouter = require('../routes/business');
+const patientRouter = require('../routes/patient');
+const supportRouter = require('../routes/support');
+const hospitalDashboardRouter = require('../routes/hospital');
+const bloodBankRouter = require('../routes/bloodbank');
+const ngoRouter = require('../routes/ngo');
+const organizationRouter = require('../routes/organization');
+const adminPlatformRouter = require('../routes/adminPlatform');
+const differentiatorsRouter = require('../routes/differentiators');
 
 const app = express();
 
@@ -114,14 +128,31 @@ app.use('/api/events', eventsRouter);
 app.use('/api/inventory', inventoryRouter);
 app.use('/api/ai', aiRouter);
 app.use('/api', customerRouter);
+app.use('/api/donor', donorRouter);
+app.use('/api', notificationsRouter);
+app.use('/api/admin', adminAnalyticsRouter);
+app.use('/api', aiKnowledgeRouter);
+app.use('/api', localizationRouter);
 app.use('/api/hospitals', hospitalAdminRouter);
 app.use('/api', orgsRouter);
 app.use('/api', locationsRouter);
 app.use('/api/auth', forgotPasswordRouter);
 app.use('/api', emailRouter);
+app.use('/api/admin', adminPromoCodesRouter);
 app.use('/api', availabilityRouter);
 app.use('/api', deliveriesRouter);
 app.use('/api', businessRouter);
+
+// Dashboard routers (patient/donor, support, hospital, blood bank, NGO,
+// organization, platform admin and the differentiators).
+app.use('/api/hospital', hospitalDashboardRouter);
+app.use('/api/bloodbank', bloodBankRouter);
+app.use('/api/ngo', ngoRouter);
+app.use('/api/organization', organizationRouter);
+app.use('/api/admin', adminPlatformRouter);
+app.use('/api', patientRouter);
+app.use('/api', supportRouter);
+app.use('/api', differentiatorsRouter);
 
 // Root route
 app.get('/', (req, res) => {
