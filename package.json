@@ -9,6 +9,7 @@
     "test": "jest",
     "test:ai": "node scripts/test-ai-chat.js",
     "migrate:ai": "node scripts/migrate-ai-chat.js",
+    "migrate:foundation": "node scripts/migrate-foundation.js",
     "seed:admin": "node scripts/seed-admin.js"
   },
   "dependencies": {
@@ -24,6 +25,7 @@
     "joi": "^17.13.0",
     "jsonwebtoken": "^9.0.2",
     "nodemailer": "^6.10.1",
+    "pdf-lib": "^1.17.1",
     "pg": "^8.23.1",
     "pngjs": "^7.0.0",
     "puppeteer": "^25.19.0",
