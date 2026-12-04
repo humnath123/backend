@@ -168,10 +168,40 @@ app.get('/', (req, res) => {
 app.get('/health', healthCheckHandler);
 
 // API docs
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+// The "Servers" dropdown is rebuilt per request from the host actually being
+// served, so "Try it out" targets the same origin the docs were opened on
+// (localhost:3000, localhost:3002, or the Render host) instead of a hard-coded
+// port that only matches one environment.
+const swaggerBaseDocument = {
+  ...swaggerDocument,
+  servers: (swaggerDocument.servers || []).length
+    ? swaggerDocument.servers
+    : [{ url: '/', description: 'This server' }],
+};
+
+app.use('/api-docs', swaggerUi.serve, (req, res, next) => {
+  const origin = `${req.protocol}://${req.get('host')}`;
+  const document = {
+    ...swaggerBaseDocument,
+    servers: [
+      { url: origin, description: 'This server' },
+      ...(swaggerDocument.servers || []),
+    ],
+  };
+
+  return swaggerUi.setup(document)(req, res, next);
+});
 
 // Admin panel
-app.get('/logo.png', (req, res) => res.sendFile(require('path').join(__dirname, '..', 'assets', 'eblood-logo.png')));
+const logoPath = require('path').join(__dirname, '..', 'assets', 'eblood-logo.png');
+app.get('/logo.png', (req, res) => res.sendFile(logoPath));
+
+// Browsers request this automatically; serve the brand mark rather than a 404.
+app.get('/favicon.ico', (req, res) => {
+  res.set('Content-Type', 'image/png');
+  res.set('Cache-Control', 'public, max-age=86400');
+  res.sendFile(logoPath);
+});
 app.get('/admin', (req, res) => { res.set('Cache-Control', 'no-store'); res.sendFile(require('path').join(__dirname, '..', 'public', 'admin.html')); });
 
 // 404 handler

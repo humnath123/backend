@@ -10,8 +10,12 @@
   },
   "servers": [
     {
-      "url": "http://localhost:3001",
-      "description": "Development server"
+      "url": "https://backend-9x7p.onrender.com",
+      "description": "Production (Render)"
+    },
+    {
+      "url": "http://localhost:3000",
+      "description": "Local development"
     }
   ],
   "tags": [
