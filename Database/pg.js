@@ -34,11 +34,9 @@ const pool = new Pool({
   max: parseInt(process.env.DB_POOL_MAX) || 20,
   min: parseInt(process.env.DB_POOL_MIN) || 2,
   idleTimeoutMillis: parseInt(process.env.DB_IDLE_TIMEOUT) || 30000,
-  connectionTimeoutMillis: parseInt(process.env.DB_CONNECTION_TIMEOUT) || 10000,
-  // Enable statement timeout for safety
-  statement_timeout: parseInt(process.env.DB_STATEMENT_TIMEOUT) || 0,
-  // Track query duration for logging
-  max: 20,
+  connectionTimeoutMillis: parseInt(process.env.DB_CONNECTION_TIMEOUT) || 30000,
+  // Enable statement timeout for safety (30 seconds)
+  statement_timeout: parseInt(process.env.DB_STATEMENT_TIMEOUT) || 30000,
 });
 
 // Handle pool-level errors to prevent uncaught exceptions from connection timeouts

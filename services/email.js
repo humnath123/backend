@@ -243,30 +243,72 @@ async function processQueue() {
 }
 
 async function processReminders() {
+  let client;
   try {
-    const due = await pool.query(
+    client = await pool.connect();
+    const due = await client.query(
       `SELECT * FROM event_reminders WHERE status='SCHEDULED' AND remind_at <= CURRENT_TIMESTAMP ORDER BY id LIMIT 50`
     );
+    
+    if (due.rows.length === 0) return;
+
+    // Get all camp details in one query
+    const campIds = due.rows.map(r => r.event_id);
+    const campPlaceholders = campIds.map((_, i) => `$${i + 1}`).join(',');
+    const campsResult = await client.query(
+      `SELECT c.camp_id, c.title, c.camp_date as date, c.start_time, c.end_time, c.venue, 
+              c.status, u.full_name as organizer
+       FROM donation_camps c
+       LEFT JOIN users u ON u.user_id = c.organizer_id
+       WHERE c.camp_id IN (${campPlaceholders})`,
+      campIds
+    );
+    const campsById = new Map(campsResult.rows.map(c => [c.camp_id, c]));
+
+    // Get all registration statuses in one query
+    const regConditions = due.rows.map((r, i) => `($${i * 2 + 1}, $${i * 2 + 2})`).join(' OR ');
+    const regParams = due.rows.flatMap(r => [r.event_id, r.user_id]);
+    const regResult = await client.query(
+      `SELECT event_id, user_id, status FROM camp_registrations WHERE (event_id, user_id) IN (${regConditions})`,
+      regParams
+    );
+    const regMap = new Map(regResult.rows.map(r => [`${r.event_id}:${r.user_id}`, r.status]));
+
+    // Process reminders
     for (const rem of due.rows) {
-      const ev = await pool.query('SELECT title, date, start_time, end_time, venue, organizer, status FROM events WHERE event_id=$1', [rem.event_id]);
-      const reg = await pool.query('SELECT status FROM camp_registrations WHERE event_id=$1 AND user_id=$2', [rem.event_id, rem.user_id]);
-      const cancelled = !ev.rows.length || ev.rows[0].status === 'CANCELLED' || (reg.rows.length && reg.rows[0].status === 'CANCELLED');
+      const camp = campsById.get(rem.event_id);
+      const regStatus = regMap.get(`${rem.event_id}:${rem.user_id}`);
+      const cancelled = !camp || camp.status === 'CANCELLED' || regStatus === 'CANCELLED';
+      
       if (cancelled) {
-        await pool.query(`UPDATE event_reminders SET status='CANCELLED' WHERE id=$1`, [rem.id]);
+        await client.query(`UPDATE event_reminders SET status='CANCELLED' WHERE id=$1`, [rem.id]);
         continue;
       }
-      const e = ev.rows[0];
+
+      const e = camp;
       const data = {
         color: '#1976d2', label: 'REMINDER', subject: 'Reminder: ' + e.title,
         userName: rem.email, eventName: e.title, organizer: e.organizer,
         dayDate: new Date(e.date).toISOString().slice(0, 10), time: `${e.start_time || ''} - ${e.end_time || ''}`,
-        venue: e.venue, viewLink: `${process.env.APP_BASE_URL}/events/${rem.event_id}`, mapLink: '#',
+         venue: e.venue, viewLink: `${process.env.APP_BASE_URL}/camps/${rem.event_id}`, mapLink: '#',
       };
+      
+      // Release client before enqueue (which does its own DB operations)
+      client.release();
+      client = null;
+      
       await enqueue({ to: rem.email, template: 'event', data, essential: true, dedupeKey: `rem:${rem.event_id}:${rem.user_id}:${rem.kind}` });
-      await pool.query(`UPDATE event_reminders SET status='SENT' WHERE id=$1`, [rem.id]);
+      
+      // Re-acquire client for update
+      client = await pool.connect();
+      await client.query(`UPDATE event_reminders SET status='SENT' WHERE id=$1`, [rem.id]);
     }
   } catch (e) {
     console.error('processReminders DB error:', e.message);
+  } finally {
+    if (client) {
+      try { await client.release(); } catch (err) {}
+    }
   }
 }
 

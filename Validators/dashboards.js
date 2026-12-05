@@ -346,7 +346,7 @@ const userAdminQuery = Joi.object({
 
 const suspendBody = Joi.object({
   suspend: Joi.boolean().required(),
-  reason: Joi.string().trim().max(300).allow('', null),
+  reason: Joi.string().trim().max(500).allow('', null),
 });
 
 // ------------------------------------------------------ differentiators ------

@@ -230,8 +230,8 @@ router.patch(
 // @route GET /api/camps
 router.get('/camps', auth, async (req, res) => {
   try {
-    const r = await pool.query(
-      `SELECT e.camp_id as id, e.camp_date as date, e.title, e.organizer, e.venue, e.start_time, e.end_time,
+     const r = await pool.query(
+      `SELECT e.camp_id as id, e.camp_date as date, e.title, e.organizer_id as organizer, e.venue, e.start_time, e.end_time,
               e.contact_phone, e.GPS, e.status, e.category, e.description,
               cr.user_id IS NOT NULL AS is_joined
        FROM donation_camps e

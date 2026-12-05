@@ -69,8 +69,8 @@ async function findByEmail(email) {
                 gender, photo_url, GPS, gps_lat, gps_lng, role_id, is_email_verified, address,
                 last_donation_date, available_to_donate, token_version, firebase_uid, provider, is_active,
                 last_login, created_at, updated_at
-       FROM users WHERE email = $1`,
-      [email]
+       FROM users WHERE LOWER(email) = LOWER($1)`,
+      [String(email || '').trim()]
     );
     
     if (result.rows.length === 0) return null;
@@ -323,9 +323,22 @@ async function updateGps(userId, lat, lng) {
  */
 async function deactivateUser(userId, deactivatedBy, reason = null) {
   try {
+    const userIdInt = parseInt(userId, 10);
+    const deactivatedByInt = Number.isInteger(parseInt(deactivatedBy, 10)) ? parseInt(deactivatedBy, 10) : null;
     await pool.query(
-      `UPDATE users SET is_active = 0, suspended_at = CURRENT_TIMESTAMP, suspended_by = $1, suspension_reason = $2, token_version = token_version + 1 WHERE user_id = $3`,
-      [deactivatedBy, reason, userId]
+      `UPDATE users
+       SET is_active = 0,
+           suspended_at = CURRENT_TIMESTAMP,
+           suspended_by = $1,
+           suspension_reason = $2,
+           token_version = COALESCE(token_version, 0) + 1,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE user_id = $3`,
+      [deactivatedByInt, reason || null, userIdInt]
+    );
+    await pool.query(
+      `UPDATE refresh_tokens SET revoked = 1, revoked_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND revoked = 0`,
+      [userIdInt]
     );
   } catch (err) {
     console.error('Error deactivating user:', err);
@@ -339,9 +352,10 @@ async function deactivateUser(userId, deactivatedBy, reason = null) {
  */
 async function reactivateUser(userId) {
   try {
+    const userIdInt = parseInt(userId, 10);
     await pool.query(
       `UPDATE users SET is_active = 1, suspended_at = NULL, suspended_by = NULL, suspension_reason = NULL, updated_at = CURRENT_TIMESTAMP WHERE user_id = $1`,
-      [userId]
+      [userIdInt]
     );
   } catch (err) {
     console.error('Error reactivating user:', err);
@@ -356,21 +370,46 @@ async function reactivateUser(userId) {
  */
 async function updateProfile(userId, data) {
   try {
-    const allowedFields = [
-      'full_name', 'mobile', 'phone', 'date_of_birth', 'blood_group',
-      'province', 'district', 'municipality', 'ward', 'gender',
-      'photo_url', 'GPS', 'gps_lat', 'gps_lng', 'address',
-      'last_donation_date', 'available_to_donate'
-    ];
+    const fieldMap = {
+      full_name: 'full_name',
+      fullName: 'full_name',
+      mobile: 'mobile',
+      phone: 'mobile',
+      date_of_birth: 'date_of_birth',
+      dateOfBirth: 'date_of_birth',
+      blood_group: 'blood_group',
+      bloodGroup: 'blood_group',
+      province: 'province',
+      district: 'district',
+      municipality: 'municipality',
+      ward: 'ward',
+      gender: 'gender',
+      photo_url: 'photo_url',
+      photoUrl: 'photo_url',
+      GPS: 'gps',
+      gps: 'gps',
+      gps_lat: 'gps_lat',
+      gpsLat: 'gps_lat',
+      gps_lng: 'gps_lng',
+      gpsLng: 'gps_lng',
+      address: 'address',
+      last_donation_date: 'last_donation_date',
+      lastDonationDate: 'last_donation_date',
+      available_to_donate: 'available_to_donate',
+      availableToDonate: 'available_to_donate',
+    };
     
     const updates = [];
     const values = [];
+    const seenCols = new Set();
     let paramIndex = 1;
     
-    for (const [key, value] of Object.entries(data)) {
-      const snakeKey = key.replace(/([A-Z])/g, '_$1').toLowerCase();
-      if (allowedFields.includes(snakeKey)) {
-        updates.push(`${snakeKey} = $${paramIndex}`);
+    for (const [key, value] of Object.entries(data || {})) {
+      if (value === undefined) continue;
+      const column = fieldMap[key];
+      if (column && !seenCols.has(column)) {
+        seenCols.add(column);
+        updates.push(`${column} = $${paramIndex}`);
         values.push(value);
         paramIndex++;
       }
@@ -391,6 +430,151 @@ async function updateProfile(userId, data) {
     console.error('Error updating profile:', err);
     throw err;
   }
+}
+
+function sanitizeUserRecord(user) {
+  if (!user) return null;
+  const copy = { ...user };
+  delete copy.password_hash;
+  delete copy.token_version;
+  delete copy.firebase_uid;
+  return copy;
+}
+
+/**
+ * Admin profile edit for a target user:
+ * - Maps camelCase & snake_case editable fields safely
+ * - Checks email uniqueness (throws 409 on conflict)
+ * - Skips unchanged fields so nothing is unnecessarily overwritten
+ * - Never writes protected security/role/suspension columns
+ */
+async function adminUpdateProfile(userId, data) {
+  const userIdInt = parseInt(userId, 10);
+  const existing = await findByIdWithSuspension(userIdInt);
+  if (!existing) return null;
+
+  const editableMap = {
+    full_name: 'full_name',
+    fullName: 'full_name',
+    name: 'full_name',
+    email: 'email',
+    mobile: 'mobile',
+    phone: 'mobile',
+    phoneNumber: 'mobile',
+    phone_number: 'mobile',
+    blood_group: 'blood_group',
+    bloodGroup: 'blood_group',
+    date_of_birth: 'date_of_birth',
+    dateOfBirth: 'date_of_birth',
+    province: 'province',
+    district: 'district',
+    municipality: 'municipality',
+    ward: 'ward',
+    gender: 'gender',
+    address: 'address',
+    photo_url: 'photo_url',
+    photoUrl: 'photo_url',
+    last_donation_date: 'last_donation_date',
+    lastDonationDate: 'last_donation_date',
+    available_to_donate: 'available_to_donate',
+    availableToDonate: 'available_to_donate',
+  };
+
+  const normalizedIncoming = {};
+  for (const [key, rawVal] of Object.entries(data || {})) {
+    if (rawVal === undefined) continue;
+    const col = editableMap[key];
+    if (!col) continue;
+    // Prefer canonical field if both aliases exist
+    if (normalizedIncoming[col] !== undefined && (key === 'phone' || key === 'name')) continue;
+
+    if (col === 'email') {
+      normalizedIncoming[col] = String(rawVal).trim().toLowerCase();
+    } else if (col === 'available_to_donate') {
+      normalizedIncoming[col] = rawVal === true || rawVal === 1 || rawVal === '1' || rawVal === 'true' ? 1 : 0;
+    } else if (col === 'date_of_birth' || col === 'last_donation_date') {
+      normalizedIncoming[col] = rawVal === '' || rawVal === null ? null : String(rawVal).trim();
+    } else if (rawVal === null) {
+      normalizedIncoming[col] = null;
+    } else {
+      normalizedIncoming[col] = String(rawVal).trim();
+    }
+  }
+
+  if (normalizedIncoming.email !== undefined && normalizedIncoming.email !== String(existing.email || '').toLowerCase()) {
+    const dup = await pool.query(
+      'SELECT user_id FROM users WHERE LOWER(email) = LOWER($1) AND user_id <> $2 LIMIT 1',
+      [normalizedIncoming.email, userIdInt]
+    );
+    if (dup.rows.length > 0) {
+      const err = new Error('Email address is already in use by another account.');
+      err.status = 409;
+      throw err;
+    }
+  }
+
+  const updates = [];
+  const values = [];
+  const oldValues = {};
+  const newValues = {};
+  let paramIndex = 1;
+
+  for (const [col, newVal] of Object.entries(normalizedIncoming)) {
+    const currentRaw = existing[col];
+    let currentComparable = currentRaw;
+    if ((col === 'date_of_birth' || col === 'last_donation_date') && currentRaw instanceof Date) {
+      currentComparable = currentRaw.toISOString().slice(0, 10);
+    } else if (col === 'email' && currentRaw != null) {
+      currentComparable = String(currentRaw).toLowerCase();
+    } else if (col === 'available_to_donate' && currentRaw != null) {
+      currentComparable = currentRaw ? 1 : 0;
+    } else if (currentRaw != null) {
+      currentComparable = String(currentRaw);
+    }
+
+    const newComparable = newVal === null ? null : (col === 'available_to_donate' ? Number(newVal) : String(newVal));
+    if (currentComparable === newComparable) continue;
+
+    oldValues[col] = currentRaw ?? null;
+    newValues[col] = newVal;
+    updates.push(`${col} = $${paramIndex}`);
+    values.push(newVal);
+    paramIndex++;
+  }
+
+  if (updates.length === 0) {
+    return {
+      user: sanitizeUserRecord(existing),
+      changed: false,
+      oldValues: {},
+      newValues: {},
+    };
+  }
+
+  updates.push('updated_at = CURRENT_TIMESTAMP');
+  values.push(userIdInt);
+
+  try {
+    await pool.query(
+      `UPDATE users SET ${updates.join(', ')} WHERE user_id = $${paramIndex}`,
+      values
+    );
+  } catch (err) {
+    if (err.code === '23505') {
+      const conflictErr = new Error('Email address is already in use by another account.');
+      conflictErr.status = 409;
+      throw conflictErr;
+    }
+    throw err;
+  }
+
+  const updated = await findByIdWithSuspension(userIdInt);
+  return {
+    user: sanitizeUserRecord(updated),
+    changed: true,
+    oldValues,
+    newValues,
+  };
 }
 
 /**
@@ -512,6 +696,7 @@ module.exports = {
   deactivateUser,
   reactivateUser,
   updateProfile,
+  adminUpdateProfile,
   findAvailableDonors,
   logAdminAction,
   findByIdWithSuspension

@@ -137,10 +137,15 @@ router.patch(
     });
     sets.push('updated_at = CURRENT_TIMESTAMP');
 
+    const returningCols = ['user_id', 'full_name', 'email', 'mobile', 'photo_url', 'district', 'address', 'role_id'];
+    if (b.preferredLanguage !== undefined) {
+      returningCols.push('preferred_language');
+    }
+
     const r = await query(
       `UPDATE users SET ${sets.join(', ')}
        WHERE user_id = $1
-       RETURNING user_id, full_name, email, mobile, photo_url, district, address, preferred_language, role_id`,
+       RETURNING ${returningCols.join(', ')}`,
       params
     );
 

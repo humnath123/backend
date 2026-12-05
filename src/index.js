@@ -234,7 +234,7 @@ initDatabase()
   .then(() => {
     console.log('Database pool initialized successfully');
     initializeFirebase();
-    emailService.startWorker();
+    setTimeout(() => emailService.startWorker(), 2000);
     if (process.env.NODE_ENV === 'test') return;
     server = app.listen(PORT, () => {
       console.log(`e-Blood backend running on port ${PORT}`);

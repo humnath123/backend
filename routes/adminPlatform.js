@@ -9,6 +9,7 @@ const Support = require('../Models/support');
 const { computeForecasts } = require('../services/forecasting');
 const { query } = require('../Database/pg.js');
 const { ok, paged, parsePaging, handle } = require('../Utils/responses');
+const { validateAdminEditUser, handleAdminEditUserProfile } = require('./admin');
 
 /**
  * Super-admin platform operations: accounts, notification templates, runtime
@@ -47,6 +48,9 @@ router.patch(
     ok(res, row, row.is_active ? 'Account reactivated' : 'Account suspended');
   })
 );
+
+router.put('/platform/users/:id', validateAdminEditUser, handleAdminEditUserProfile);
+router.patch('/platform/users/:id', validateAdminEditUser, handleAdminEditUserProfile);
 
 // -------------------------------------------------------------- templates ---
 

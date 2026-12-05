@@ -159,7 +159,19 @@ async function listUsers({ limit, offset, role, status, search }) {
 }
 
 async function setUserActive(userId, active, reason, adminId) {
-  const before = await query('SELECT user_id, is_active, full_name FROM users WHERE user_id = $1', [userId]);
+  const userIdInt = parseInt(userId, 10);
+  const adminIdInt = Number.isInteger(parseInt(adminId, 10)) ? parseInt(adminId, 10) : null;
+  if (!Number.isInteger(userIdInt) || userIdInt <= 0) {
+    throw httpError(400, 'Valid user ID required.');
+  }
+  if (!active && adminIdInt && userIdInt === adminIdInt) {
+    throw httpError(400, 'You cannot suspend your own account.');
+  }
+
+  const before = await query(
+    'SELECT user_id, is_active, full_name, suspended_at, suspended_by, suspension_reason FROM users WHERE user_id = $1',
+    [userIdInt]
+  );
   if (!before.rows.length) throw httpError(404, 'User not found.');
 
   const activeInt = active ? 1 : 0;
@@ -169,19 +181,44 @@ async function setUserActive(userId, active, reason, adminId) {
          suspended_at = CASE WHEN $1 = 0 THEN CURRENT_TIMESTAMP ELSE NULL END,
          suspended_by = CASE WHEN $1 = 0 THEN $2 ELSE NULL END,
          suspension_reason = CASE WHEN $1 = 0 THEN $3 ELSE NULL END,
+         token_version = CASE WHEN $1 = 0 THEN COALESCE(token_version, 0) + 1 ELSE COALESCE(token_version, 0) END,
          updated_at = CURRENT_TIMESTAMP
      WHERE user_id = $4
-     RETURNING user_id, full_name, is_active, suspended_at, suspension_reason`,
-    [activeInt, adminId, reason || null, userId]
+     RETURNING user_id, full_name, email, mobile, is_active, suspended_at, suspended_by, suspension_reason`,
+    [activeInt, adminIdInt, active ? null : (reason || null), userIdInt]
   );
 
-  await query(
-    `INSERT INTO audit_logs (entity_type, entity_id, action, changed_by, actor_id, change_date, new_values)
-     VALUES ('USER', $1, $2, $3, $3, CURRENT_TIMESTAMP, $4::jsonb)`,
-    [userId, active ? 'REACTIVATE' : 'SUSPEND', adminId, JSON.stringify({ reason: reason || null })]
-  ).catch(() => {});
+  if (!active) {
+    await query(
+      `UPDATE refresh_tokens SET revoked = 1, revoked_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND revoked = 0`,
+      [userIdInt]
+    );
+  }
 
-  return { ...r.rows[0], reason: reason || null };
+  try {
+    await query(
+      `INSERT INTO audit_logs (entity_type, entity_id, action, changed_by, change_date, old_values, new_values, severity)
+       VALUES ('USER', $1, $2, $3, CURRENT_TIMESTAMP, $4, $5, 'INFO')`,
+      [
+        userIdInt,
+        active ? 'USER_REACTIVATED' : 'USER_SUSPENDED',
+        adminIdInt,
+        JSON.stringify({
+          is_active: before.rows[0].is_active,
+          suspended_at: before.rows[0].suspended_at,
+          suspension_reason: before.rows[0].suspension_reason,
+        }),
+        JSON.stringify({
+          is_active: activeInt,
+          reason: active ? null : (reason || null),
+        }),
+      ]
+    );
+  } catch (auditErr) {
+    console.error('Audit log error in setUserActive:', auditErr.message);
+  }
+
+  return { ...r.rows[0], reason: active ? null : (reason || null) };
 }
 
 // ------------------------------------------------------- escalations ------

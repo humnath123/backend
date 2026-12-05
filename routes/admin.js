@@ -10,6 +10,22 @@ const pool = require('../Database/pg.js').getPool();
 router.use(auth);
 router.use(checkRole('ADMIN'));
 
+// Validation error handler for express-validator chains
+const handleValidationErrors = (req, res, next) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    const first = errors.array()[0];
+    return res.status(400).json({
+      status: 'error',
+      code: 400,
+      message: first.msg,
+      field: first.path || first.param,
+      errors: errors.array()
+    });
+  }
+  next();
+};
+
 // @route   GET /api/admin/organizations
 // @desc    Get all organizations with pagination and filters
 // @access  Private (ADMIN only)
@@ -435,13 +451,23 @@ router.get(
 router.put(
   '/users/:id/role',
   [
-    param('id').isInt().withMessage('Valid user ID required'),
+    param('id').isInt({ min: 1 }).withMessage('Valid user ID required'),
     body('role').isIn(['1', '2', '3', '4', '5', '6', '7']).withMessage('Valid role ID required'),
   ],
+  handleValidationErrors,
   async (req, res) => {
     try {
-      const userId = parseInt(req.params.id);
-      const roleId = parseInt(req.body.role);
+      const userId = parseInt(req.params.id, 10);
+      const roleId = parseInt(req.body.role, 10);
+
+      const existing = await User.findById(userId);
+      if (!existing) {
+        return res.status(404).json({
+          status: 'error',
+          code: 404,
+          message: 'User not found'
+        });
+      }
 
       // Valid role IDs: 1=ADMIN, 2=CUSTOMER, 3=HOSPITAL, 4=NGO, 5=BLOOD_BANK, 6=ORGANIZATION, 7=BUSINESS
       const roleNames = {
@@ -693,14 +719,15 @@ router.get(
 router.put(
   '/users/:id/suspend',
   [
-    param('id').isInt().withMessage('Valid user ID required'),
-    body('reason').notEmpty().withMessage('Suspension reason is required'),
-    body('reason').isLength({ max: 500 }).withMessage('Reason must be less than 500 characters'),
+    param('id').isInt({ min: 1 }).withMessage('Valid user ID required'),
+    body('reason').optional({ nullable: true }).isString().withMessage('Suspension reason must be text').trim().isLength({ max: 500 }).withMessage('Reason must be less than 500 characters'),
   ],
+  handleValidationErrors,
   async (req, res) => {
     try {
-      const userId = parseInt(req.params.id);
-      const { reason } = req.body;
+      const userId = parseInt(req.params.id, 10);
+      const rawReason = (req.body || {}).reason;
+      const reason = typeof rawReason === 'string' && rawReason.trim() ? rawReason.trim() : 'Suspended by administrator';
       const adminId = req.user.id;
       const clientIp = req.ip || req.connection?.remoteAddress;
 
@@ -740,7 +767,7 @@ router.put(
         suspension_reason: user.suspension_reason
       };
 
-      // Suspend user
+      // Suspend user (persists status, bumps token_version, revokes refresh tokens)
       await User.deactivateUser(userId, adminId, reason);
 
       // Get updated user
@@ -761,6 +788,7 @@ router.put(
         data: {
           userId: userId,
           isActive: updatedUser.is_active,
+          is_active: updatedUser.is_active,
           suspendedAt: updatedUser.suspended_at,
           suspendedBy: updatedUser.suspended_by,
           suspensionReason: updatedUser.suspension_reason,
@@ -769,11 +797,11 @@ router.put(
         message: 'User account has been suspended'
       });
     } catch (err) {
-      console.error('Suspend user error:', err);
-      res.status(500).json({
+      console.error('Suspend user error:', { userId: req.params.id, adminId: req.user?.id, message: err.message });
+      res.status(err.status || 500).json({
         status: 'error',
-        code: 500,
-        message: 'Server error suspending user'
+        code: err.status || 500,
+        message: err.status ? err.message : 'Server error suspending user'
       });
     }
   }
@@ -785,13 +813,14 @@ router.put(
 router.put(
   '/users/:id/reactivate',
   [
-    param('id').isInt().withMessage('Valid user ID required'),
-    body('reason').optional().isLength({ max: 500 }).withMessage('Reason must be less than 500 characters'),
+    param('id').isInt({ min: 1 }).withMessage('Valid user ID required'),
+    body('reason').optional({ nullable: true }).isString().withMessage('Reason must be text').trim().isLength({ max: 500 }).withMessage('Reason must be less than 500 characters'),
   ],
+  handleValidationErrors,
   async (req, res) => {
     try {
-      const userId = parseInt(req.params.id);
-      const { reason } = req.body;
+      const userId = parseInt(req.params.id, 10);
+      const { reason } = req.body || {};
       const adminId = req.user.id;
       const clientIp = req.ip || req.connection?.remoteAddress;
 
@@ -831,7 +860,8 @@ router.put(
         is_active: updatedUser.is_active,
         suspended_at: updatedUser.suspended_at,
         suspended_by: updatedUser.suspended_by,
-        suspension_reason: updatedUser.suspension_reason
+        suspension_reason: updatedUser.suspension_reason,
+        note: reason || null
       };
 
       // Log admin action
@@ -843,20 +873,181 @@ router.put(
         data: {
           userId: userId,
           isActive: updatedUser.is_active,
+          is_active: updatedUser.is_active,
           message: 'User reactivated successfully'
         },
         message: 'User account has been reactivated'
       });
     } catch (err) {
-      console.error('Reactivate user error:', err);
-      res.status(500).json({
+      console.error('Reactivate user error:', { userId: req.params.id, adminId: req.user?.id, message: err.message });
+      res.status(err.status || 500).json({
         status: 'error',
-        code: 500,
-        message: 'Server error reactivating user'
+        code: err.status || 500,
+        message: err.status ? err.message : 'Server error reactivating user'
       });
     }
   }
 );
+
+const VALID_BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+const ALWAYS_BLOCKED_PROFILE_FIELDS = [
+  'password',
+  'password_hash',
+  'passwordHash',
+  'token_version',
+  'tokenVersion',
+  'firebase_uid',
+  'firebaseUid',
+  'provider',
+  'last_otp_verified',
+  'lastOtpVerified',
+  'is_email_verified',
+  'isEmailVerified'
+];
+
+const validateAdminEditUser = [
+  param('id').isInt({ min: 1 }).withMessage('Valid user ID required'),
+  body('fullName').optional().isString().withMessage('Full name must be text').trim().isLength({ min: 2, max: 200 }).withMessage('Full name must be between 2 and 200 characters'),
+  body('full_name').optional().isString().withMessage('Full name must be text').trim().isLength({ min: 2, max: 200 }).withMessage('Full name must be between 2 and 200 characters'),
+  body('name').optional().isString().withMessage('Name must be text').trim().isLength({ min: 2, max: 200 }).withMessage('Full name must be between 2 and 200 characters'),
+  body('email').optional().isString().trim().isEmail().withMessage('Valid email address is required').isLength({ max: 320 }).withMessage('Email is too long'),
+  body('mobile').optional({ nullable: true }).custom((v) => v === null || (/^[+\d\s()-]{7,20}$/.test(String(v).trim()))).withMessage('Valid phone/mobile number is required (7-20 digits)'),
+  body('phone').optional({ nullable: true }).custom((v) => v === null || (/^[+\d\s()-]{7,20}$/.test(String(v).trim()))).withMessage('Valid phone/mobile number is required (7-20 digits)'),
+  body('phoneNumber').optional({ nullable: true }).custom((v) => v === null || (/^[+\d\s()-]{7,20}$/.test(String(v).trim()))).withMessage('Valid phone/mobile number is required (7-20 digits)'),
+  body('phone_number').optional({ nullable: true }).custom((v) => v === null || (/^[+\d\s()-]{7,20}$/.test(String(v).trim()))).withMessage('Valid phone/mobile number is required (7-20 digits)'),
+  body('bloodGroup').optional({ nullable: true }).custom((v) => v === null || v === '' || VALID_BLOOD_GROUPS.includes(String(v).trim().toUpperCase())).withMessage('Valid blood group is required (A+, A-, B+, B-, AB+, AB-, O+, O-)'),
+  body('blood_group').optional({ nullable: true }).custom((v) => v === null || v === '' || VALID_BLOOD_GROUPS.includes(String(v).trim().toUpperCase())).withMessage('Valid blood group is required (A+, A-, B+, B-, AB+, AB-, O+, O-)'),
+  body('dateOfBirth').optional({ nullable: true }).custom((v) => v === null || v === '' || !Number.isNaN(Date.parse(v))).withMessage('Valid date of birth is required'),
+  body('date_of_birth').optional({ nullable: true }).custom((v) => v === null || v === '' || !Number.isNaN(Date.parse(v))).withMessage('Valid date of birth is required'),
+  body('province').optional({ nullable: true }).isString().trim().isLength({ max: 100 }).withMessage('Province must be under 100 characters'),
+  body('district').optional({ nullable: true }).isString().trim().isLength({ max: 100 }).withMessage('District must be under 100 characters'),
+  body('municipality').optional({ nullable: true }).isString().trim().isLength({ max: 150 }).withMessage('Municipality must be under 150 characters'),
+  body('ward').optional({ nullable: true }).isString().trim().isLength({ max: 20 }).withMessage('Ward must be under 20 characters'),
+  body('gender').optional({ nullable: true }).isString().trim().isLength({ max: 30 }).withMessage('Gender must be under 30 characters'),
+  body('address').optional({ nullable: true }).isString().trim().isLength({ max: 500 }).withMessage('Address must be under 500 characters'),
+  body('availableToDonate').optional({ nullable: true }).isIn([0, 1, '0', '1', true, false, 'true', 'false']).withMessage('availableToDonate must be boolean or 0/1'),
+  body('available_to_donate').optional({ nullable: true }).isIn([0, 1, '0', '1', true, false, 'true', 'false']).withMessage('available_to_donate must be boolean or 0/1'),
+  handleValidationErrors,
+];
+
+function formatAdminUserResponse(user) {
+  if (!user) return null;
+  const sanitized = { ...user };
+  delete sanitized.password_hash;
+  delete sanitized.token_version;
+  delete sanitized.firebase_uid;
+  return {
+    ...sanitized,
+    created_at: sanitized.created_at ? new Date(sanitized.created_at).toISOString() : null,
+    updated_at: sanitized.updated_at ? new Date(sanitized.updated_at).toISOString() : null,
+    last_login: sanitized.last_login ? new Date(sanitized.last_login).toISOString() : null,
+    suspended_at: sanitized.suspended_at ? new Date(sanitized.suspended_at).toISOString() : null,
+  };
+}
+
+async function handleAdminEditUserProfile(req, res) {
+  try {
+    const userId = parseInt(req.params.id, 10);
+    const adminId = req.user.id;
+    const clientIp = req.ip || req.connection?.remoteAddress;
+    const bodyData = req.body;
+
+    if (!bodyData || typeof bodyData !== 'object' || Array.isArray(bodyData)) {
+      return res.status(400).json({
+        status: 'error',
+        code: 400,
+        message: 'Invalid request body'
+      });
+    }
+
+    for (const blocked of ALWAYS_BLOCKED_PROFILE_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(bodyData, blocked) && bodyData[blocked] !== undefined) {
+        return res.status(400).json({
+          status: 'error',
+          code: 400,
+          message: `Protected field "${blocked}" cannot be modified through profile editing`
+        });
+      }
+    }
+
+    const existing = await User.findByIdWithSuspension(userId);
+    if (!existing) {
+      return res.status(404).json({
+        status: 'error',
+        code: 404,
+        message: 'User not found'
+      });
+    }
+
+    // Block attempts to mutate role/suspension/id via profile editing while permitting unchanged read-only echoes
+    if (bodyData.user_id !== undefined && parseInt(bodyData.user_id, 10) !== existing.user_id) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Protected field "user_id" cannot be modified' });
+    }
+    if (bodyData.role_id !== undefined && parseInt(bodyData.role_id, 10) !== existing.role_id) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Protected field "role_id" cannot be modified via profile editing' });
+    }
+    if (bodyData.is_active !== undefined && Number(Boolean(bodyData.is_active)) !== Number(Boolean(existing.is_active))) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Protected field "is_active" cannot be modified via profile editing' });
+    }
+    if (bodyData.isActive !== undefined && Number(Boolean(bodyData.isActive)) !== Number(Boolean(existing.is_active))) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Protected field "isActive" cannot be modified via profile editing' });
+    }
+
+    // Normalize bloodGroup casing if provided
+    const normalizedBody = { ...bodyData };
+    if (typeof normalizedBody.bloodGroup === 'string' && normalizedBody.bloodGroup.trim()) {
+      normalizedBody.bloodGroup = normalizedBody.bloodGroup.trim().toUpperCase();
+    }
+    if (typeof normalizedBody.blood_group === 'string' && normalizedBody.blood_group.trim()) {
+      normalizedBody.blood_group = normalizedBody.blood_group.trim().toUpperCase();
+    }
+
+    const result = await User.adminUpdateProfile(userId, normalizedBody);
+    if (!result) {
+      return res.status(404).json({ status: 'error', code: 404, message: 'User not found' });
+    }
+
+    if (result.changed) {
+      await User.logAdminAction(adminId, 'USER_PROFILE_UPDATED', 'USER', userId, result.oldValues, result.newValues, clientIp);
+    }
+
+    const formatted = formatAdminUserResponse(result.user);
+    return res.json({
+      status: 'success',
+      code: 200,
+      data: {
+        ...formatted,
+        user: formatted,
+        updated: result.changed,
+      },
+      message: result.changed ? 'User profile updated successfully' : 'No changes detected; profile unchanged'
+    });
+  } catch (err) {
+    console.error('Admin edit user profile error:', { userId: req.params.id, adminId: req.user?.id, message: err.message });
+    if (err.status === 409) {
+      return res.status(409).json({
+        status: 'error',
+        code: 409,
+        message: err.message
+      });
+    }
+    return res.status(err.status || 500).json({
+      status: 'error',
+      code: err.status || 500,
+      message: err.status ? err.message : 'Server error updating user profile'
+    });
+  }
+}
+
+// @route   PUT /api/admin/users/:id
+// @desc    Update a user's editable profile fields (Admin only)
+// @access  Private (ADMIN only)
+router.put('/users/:id', validateAdminEditUser, handleAdminEditUserProfile);
+
+// @route   PATCH /api/admin/users/:id
+// @desc    Partially update a user's editable profile fields (Admin only)
+// @access  Private (ADMIN only)
+router.patch('/users/:id', validateAdminEditUser, handleAdminEditUserProfile);
 
 // @route   GET /api/admin/users/:id
 // @desc    Get user details with suspension info
@@ -864,11 +1055,12 @@ router.put(
 router.get(
   '/users/:id',
   [
-    param('id').isInt().withMessage('Valid user ID required'),
+    param('id').isInt({ min: 1 }).withMessage('Valid user ID required'),
   ],
+  handleValidationErrors,
   async (req, res) => {
     try {
-      const userId = parseInt(req.params.id);
+      const userId = parseInt(req.params.id, 10);
       const user = await User.findByIdWithSuspension(userId);
       
       if (!user) {
@@ -879,25 +1071,14 @@ router.get(
         });
       }
 
-      // Remove sensitive fields
-      delete user.password_hash;
-      delete user.token_version;
-      delete user.firebase_uid;
-
       res.json({
         status: 'success',
         code: 200,
-        data: {
-          ...user,
-          created_at: user.created_at ? new Date(user.created_at).toISOString() : null,
-          updated_at: user.updated_at ? new Date(user.updated_at).toISOString() : null,
-          last_login: user.last_login ? new Date(user.last_login).toISOString() : null,
-          suspended_at: user.suspended_at ? new Date(user.suspended_at).toISOString() : null
-        },
+        data: formatAdminUserResponse(user),
         message: 'User retrieved successfully'
       });
     } catch (err) {
-      console.error('Get user error:', err);
+      console.error('Get user error:', { userId: req.params.id, message: err.message });
       res.status(500).json({
         status: 'error',
         code: 500,
@@ -908,3 +1089,5 @@ router.get(
 );
 
 module.exports = router;
+module.exports.validateAdminEditUser = validateAdminEditUser;
+module.exports.handleAdminEditUserProfile = handleAdminEditUserProfile;

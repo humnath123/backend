@@ -43,4 +43,23 @@ const aiHistoryLimiter = buildLimiter({
   message: 'Too many requests. Please slow down.',
 });
 
-module.exports = { aiChatLimiter, aiHistoryLimiter };
+/** Strict rate limiter for OTP send/resend and email verification resend endpoints. */
+const otpRequestLimiter = buildLimiter({
+  windowMs: parseInt(process.env.OTP_RATE_WINDOW_MS, 10) || 15 * 60 * 1000,
+  max: parseInt(process.env.OTP_REQUEST_RATE_MAX, 10) || 15,
+  message: 'Too many OTP requests. Please try again later.',
+});
+
+/** Strict rate limiter for OTP verification attempts. */
+const otpVerifyLimiter = buildLimiter({
+  windowMs: parseInt(process.env.OTP_RATE_WINDOW_MS, 10) || 15 * 60 * 1000,
+  max: parseInt(process.env.OTP_VERIFY_RATE_MAX, 10) || 20,
+  message: 'Too many verification attempts. Please try again later.',
+});
+
+module.exports = {
+  aiChatLimiter,
+  aiHistoryLimiter,
+  otpRequestLimiter,
+  otpVerifyLimiter,
+};

@@ -9,6 +9,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { auth, checkRole } = require('../Middleware/auth');
+const { otpRequestLimiter, otpVerifyLimiter } = require('../Middleware/rateLimiters');
 const pool = require('../Database/pg.js').getPool();
 const { getFirebaseDb, isFirebaseReady, getAuth: getFirebaseAuth } = require('../src/firebase');
 
@@ -30,6 +31,23 @@ const generateRefreshToken = (id, tokenVersion = 0) => {
     { id, tv: tokenVersion, type: 'refresh' },
     process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET,
     { expiresIn: '30d' }
+  );
+};
+
+// Helper: generate short-lived temporary token for Admin OTP verification flows
+// Explicitly uses a non-'access' token type so auth middleware rejects it on protected routes.
+const generateTempAdminOtpToken = (user, purpose = 'admin_2fa_otp', extra = {}) => {
+  return jwt.sign(
+    {
+      id: user.user_id,
+      roleId: user.role_id,
+      tv: user.token_version || 0,
+      purpose,
+      type: 'temp_otp_verification',
+      ...extra
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: '5m' }
   );
 };
 
@@ -572,6 +590,38 @@ router.post(
         }
       }
 
+      // Admin accounts MUST complete 2FA OTP verification before receiving session tokens
+      if (role.role_name === 'ADMIN' || user.role_id === 1) {
+        const clientIp = req.ip || req.connection?.remoteAddress;
+        const userAgent = req.headers['user-agent'] || '';
+        const otpState = await issueAdminLoginOtp(user, clientIp, userAgent, { allowPendingReuse: true });
+        const verificationToken = generateTempAdminOtpToken(user, 'admin_2fa_otp');
+
+        return res.json({
+          status: 'success',
+          code: 200,
+          data: {
+            requiresOtp: true,
+            otpRequired: true,
+            verificationToken,
+            tempToken: verificationToken,
+            expiresIn: otpState.expiresIn,
+            retryAfter: otpState.retryAfter || 0,
+            otpAlreadySent: !!otpState.reused,
+            user: {
+              userId: user.user_id,
+              fullName: user.full_name,
+              email: user.email,
+              role: role.role_name,
+              isEmailVerified: user.is_email_verified
+            }
+          },
+          message: otpState.reused
+            ? 'Admin 2FA OTP already sent. Please enter the 6-digit code sent to your trusted email.'
+            : 'Admin 2FA OTP required. A 6-digit code has been sent to the trusted admin email.'
+        });
+      }
+
       // Generate tokens
       const accessToken = generateAccessToken(user.user_id, user.role_id, user.org_id, user.token_version || 0);
       const refreshToken = generateRefreshToken(user.user_id, user.token_version || 0);
@@ -627,7 +677,91 @@ function hashOTP(otp) {
 
 function generateOTP() {
   // Generate cryptographically secure 6-digit OTP
-  return crypto.randomInt(100000, 999999).toString().padStart(6, '0');
+  return crypto.randomInt(100000, 1000000).toString().padStart(6, '0');
+}
+
+// Shared helper to issue & email an Admin 2FA OTP
+async function issueAdminLoginOtp(user, clientIp, userAgent, { allowPendingReuse = false } = {}) {
+  const existingOtp = await pool.query(
+    `SELECT otp_id, expires_at, attempts, max_attempts, created_at
+     FROM admin_otp_codes
+     WHERE user_id = $1 AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+     ORDER BY created_at DESC LIMIT 1`,
+    [user.user_id]
+  );
+
+  if (existingOtp.rows.length > 0) {
+    const otpData = existingOtp.rows[0];
+    const timeSinceCreated = Date.now() - new Date(otpData.created_at).getTime();
+
+    if (otpData.attempts >= otpData.max_attempts) {
+      if (allowPendingReuse) {
+        const err = new Error('Maximum OTP attempts exceeded. Please wait for OTP to expire before requesting a new one.');
+        err.statusCode = 429;
+        throw err;
+      }
+      const err = new Error('Maximum OTP attempts exceeded. Please wait for OTP to expire before requesting a new one.');
+      err.statusCode = 429;
+      throw err;
+    }
+
+    if (timeSinceCreated < ADMIN_OTP_RESEND_COOLDOWN_MS) {
+      const waitSeconds = Math.ceil((ADMIN_OTP_RESEND_COOLDOWN_MS - timeSinceCreated) / 1000);
+      if (allowPendingReuse) {
+        const remainingMs = Math.max(0, new Date(otpData.expires_at).getTime() - Date.now());
+        return { reused: true, retryAfter: waitSeconds, expiresIn: Math.ceil(remainingMs / 1000) };
+      }
+      const err = new Error(`Please wait ${waitSeconds} seconds before requesting a new OTP.`);
+      err.statusCode = 429;
+      err.retryAfter = waitSeconds;
+      throw err;
+    }
+  }
+
+  const otp = generateOTP();
+  const otpHash = hashOTP(otp);
+  const expiresAt = new Date(Date.now() + ADMIN_OTP_EXPIRY_MS);
+
+  // Expire any unverified OTPs without marking them verified
+  await pool.query(
+    `UPDATE admin_otp_codes
+     SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+     WHERE user_id = $1 AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP`,
+    [user.user_id]
+  );
+
+  await pool.query(
+    `INSERT INTO admin_otp_codes (user_id, otp_hash, expires_at, max_attempts, ip_address, user_agent)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [user.user_id, otpHash, expiresAt, ADMIN_OTP_MAX_ATTEMPTS, clientIp, userAgent]
+  );
+
+  const emailService = require('../services/email');
+  await emailService.sendImmediate({
+    to: ADMIN_TRUSTED_EMAIL,
+    template: 'admin_otp',
+    data: {
+      name: user.full_name,
+      code: otp,
+      time: new Date().toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' }),
+      ip: clientIp
+    }
+  });
+
+  if (user.email !== ADMIN_TRUSTED_EMAIL) {
+    await emailService.sendImmediate({
+      to: user.email,
+      template: 'admin_otp',
+      data: {
+        name: user.full_name,
+        code: otp,
+        time: new Date().toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' }),
+        ip: clientIp
+      }
+    });
+  }
+
+  return { reused: false, expiresIn: 300 };
 }
 
 // @route   POST /api/auth/admin/otp/send
@@ -635,6 +769,7 @@ function generateOTP() {
 // @access  Public (requires valid admin credentials)
 router.post(
   '/admin/otp/send',
+  otpRequestLimiter,
   [
     body('email').isEmail().withMessage('Valid email required'),
     body('password').notEmpty().withMessage('Password required'),
@@ -685,11 +820,11 @@ router.post(
         });
       }
 
-      // Check for existing unexpired OTP (resend cooldown)
+      // Check for existing unexpired, unverified OTP (resend cooldown)
       const existingOtp = await pool.query(
-        `SELECT otp_id, expires_at, attempts, max_attempts 
+        `SELECT otp_id, expires_at, attempts, max_attempts, created_at
          FROM admin_otp_codes 
-         WHERE user_id = $1 AND expires_at > CURRENT_TIMESTAMP 
+         WHERE user_id = $1 AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP 
          ORDER BY created_at DESC LIMIT 1`,
         [user.user_id]
       );
@@ -723,9 +858,9 @@ router.post(
       const otpHash = hashOTP(otp);
       const expiresAt = new Date(Date.now() + ADMIN_OTP_EXPIRY_MS);
 
-      // Invalidate any existing OTPs for this user
+      // Invalidate any existing unverified OTPs for this user without marking them verified
       await pool.query(
-        `UPDATE admin_otp_codes SET verified_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND verified_at IS NULL`,
+        `UPDATE admin_otp_codes SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE user_id = $1 AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP`,
         [user.user_id]
       );
 
@@ -763,12 +898,17 @@ router.post(
         });
       }
 
+      const verificationToken = generateTempAdminOtpToken(user, 'admin_2fa_otp');
+
       // Return success (don't expose OTP in response)
       res.json({
         status: 'success',
         code: 200,
         data: {
           message: 'OTP sent to registered email',
+          requiresOtp: true,
+          verificationToken,
+          tempToken: verificationToken,
           expiresIn: 300, // 5 minutes in seconds
           emailSent: true
         },
@@ -788,21 +928,58 @@ router.post(
 
 // @route   POST /api/auth/admin/otp/verify
 // @desc    Verify OTP and issue admin tokens
-// @access  Public
+// @access  Public (requires valid OTP and either email or verificationToken)
 router.post(
   '/admin/otp/verify',
+  otpVerifyLimiter,
   [
-    body('email').isEmail().withMessage('Valid email required'),
+    body('email').optional().isEmail().withMessage('Valid email required'),
     body('otp').isLength({ min: 6, max: 6 }).isNumeric().withMessage('Valid 6-digit OTP required'),
   ],
   handleValidationErrors,
   async (req, res) => {
     try {
       const { email, otp } = req.body;
+      const vToken = req.body.verificationToken || req.body.tempToken;
       const clientIp = req.ip || req.connection?.remoteAddress;
 
-      // Find user by email
-      const user = await User.findByEmail(email);
+      let user = null;
+      if (vToken) {
+        let decoded;
+        try {
+          decoded = jwt.verify(vToken, process.env.JWT_SECRET);
+        } catch (tokenErr) {
+          return res.status(401).json({
+            status: 'error',
+            code: 401,
+            message: 'Invalid or expired verification session. Please log in again.'
+          });
+        }
+        if (decoded.type !== 'temp_otp_verification' || decoded.purpose !== 'admin_2fa_otp') {
+          return res.status(401).json({
+            status: 'error',
+            code: 401,
+            message: 'Invalid verification token type'
+          });
+        }
+        user = await User.findById(decoded.id);
+        if (!user || (user.token_version || 0) !== (decoded.tv || 0)) {
+          return res.status(401).json({
+            status: 'error',
+            code: 401,
+            message: 'Verification session expired. Please log in again.'
+          });
+        }
+      } else if (email) {
+        user = await User.findByEmail(email);
+      } else {
+        return res.status(400).json({
+          status: 'error',
+          code: 400,
+          message: 'Email or verification token is required'
+        });
+      }
+
       if (!user) {
         return res.status(401).json({
           status: 'error',
@@ -850,9 +1027,9 @@ router.post(
 
       // Check attempts
       if (otpData.attempts >= otpData.max_attempts) {
-        // Invalidate OTP
+        // Expire OTP without marking it verified
         await pool.query(
-          `UPDATE admin_otp_codes SET verified_at = CURRENT_TIMESTAMP WHERE otp_id = $1`,
+          `UPDATE admin_otp_codes SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE otp_id = $1`,
           [otpData.otp_id]
         );
         return res.status(429).json({
@@ -873,7 +1050,18 @@ router.post(
       );
 
       if (!isValid) {
-        const remainingAttempts = otpData.max_attempts - otpData.attempts - 1;
+        const remainingAttempts = Math.max(0, otpData.max_attempts - otpData.attempts - 1);
+        if (remainingAttempts === 0) {
+          await pool.query(
+            `UPDATE admin_otp_codes SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE otp_id = $1`,
+            [otpData.otp_id]
+          );
+          return res.status(429).json({
+            status: 'error',
+            code: 429,
+            message: 'Maximum verification attempts exceeded. Please request a new OTP.'
+          });
+        }
         return res.status(401).json({
           status: 'error',
           code: 401,
@@ -881,10 +1069,19 @@ router.post(
         });
       }
 
-      // OTP verified successfully - mark as verified
+      // OTP verified successfully - mark as verified & consumed (single-use)
       await pool.query(
-        `UPDATE admin_otp_codes SET verified_at = CURRENT_TIMESTAMP WHERE otp_id = $1`,
+        `UPDATE admin_otp_codes
+         SET verified_at = CURRENT_TIMESTAMP,
+             expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+         WHERE otp_id = $1`,
         [otpData.otp_id]
+      );
+      await pool.query(
+        `UPDATE admin_otp_codes
+         SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+         WHERE user_id = $1 AND otp_id <> $2 AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP`,
+        [user.user_id, otpData.otp_id]
       );
 
       // Update user's last OTP verified timestamp
@@ -951,19 +1148,35 @@ router.post(
 // @access  Public
 router.post(
   '/admin/otp/resend',
+  otpRequestLimiter,
   [
-    body('email').isEmail().withMessage('Valid email required'),
+    body('email').optional().isEmail().withMessage('Valid email required'),
   ],
   handleValidationErrors,
   async (req, res) => {
-    // Reuse the send logic but skip password check (for resend after initial send)
-    // For security, we still require the email to exist and be admin
+    // Reuse the send logic with 60s cooldown
     try {
       const { email } = req.body;
+      const vToken = req.body.verificationToken || req.body.tempToken;
       const clientIp = req.ip || req.connection?.remoteAddress;
       const userAgent = req.headers['user-agent'] || '';
 
-      const user = await User.findByEmail(email);
+      let user = null;
+      if (vToken) {
+        try {
+          const decoded = jwt.verify(vToken, process.env.JWT_SECRET);
+          if (decoded.type === 'temp_otp_verification' && decoded.purpose === 'admin_2fa_otp') {
+            user = await User.findById(decoded.id);
+          }
+        } catch (_) {
+          return res.status(401).json({ status: 'error', code: 401, message: 'Invalid or expired verification session.' });
+        }
+      } else if (email) {
+        user = await User.findByEmail(email);
+      } else {
+        return res.status(400).json({ status: 'error', code: 400, message: 'Email or verification token is required' });
+      }
+
       if (!user || user.role_id !== 1 || !user.is_active) {
         // Generic response for security
         return res.json({
@@ -973,11 +1186,11 @@ router.post(
         });
       }
 
-      // Check existing OTP for cooldown
+      // Check existing unverified OTP for cooldown
       const existingOtp = await pool.query(
         `SELECT otp_id, expires_at, attempts, max_attempts, created_at
          FROM admin_otp_codes 
-         WHERE user_id = $1 AND expires_at > CURRENT_TIMESTAMP 
+         WHERE user_id = $1 AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP 
          ORDER BY created_at DESC LIMIT 1`,
         [user.user_id]
       );
@@ -1001,9 +1214,9 @@ router.post(
       const otpHash = hashOTP(otp);
       const expiresAt = new Date(Date.now() + ADMIN_OTP_EXPIRY_MS);
 
-      // Invalidate old OTPs
+      // Expire old unverified OTPs without marking them verified
       await pool.query(
-        `UPDATE admin_otp_codes SET verified_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND verified_at IS NULL`,
+        `UPDATE admin_otp_codes SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE user_id = $1 AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP`,
         [user.user_id]
       );
 
@@ -1102,8 +1315,19 @@ router.post(
         });
       }
 
-      // Check token version matches
-      if ((tokenData.token_version || 0) !== (tokenData.tv || 0)) {
+      // Check token version matches JWT claim
+      let decodedRefresh;
+      try {
+        decodedRefresh = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET);
+      } catch (_) {
+        return res.status(401).json({
+          status: 'error',
+          code: 401,
+          message: 'Invalid or expired refresh token'
+        });
+      }
+
+      if (decodedRefresh.type !== 'refresh' || (tokenData.token_version || 0) !== (decodedRefresh.tv || 0)) {
         return res.status(401).json({
           status: 'error',
           code: 401,
@@ -1216,6 +1440,7 @@ router.post(
 // @access  Public
 router.post(
   '/password-reset-request',
+  otpRequestLimiter,
   [
     body('email').isEmail().withMessage('Valid email required'),
   ],
@@ -1223,15 +1448,16 @@ router.post(
   async (req, res) => {
     try {
       const { email } = req.body;
+      const genericMsg = 'If an account with that email exists, a password reset link has been sent.';
 
       // Find user by email
       const user = await User.findByEmail(email);
-      if (!user) {
-        // Don't reveal if email exists or not for security
+      if (!user || !user.is_active) {
+        // Don't reveal if email exists or account status for security
         return res.json({
           status: 'success',
           code: 200,
-          message: 'If an account with that email exists, a password reset link has been sent.'
+          message: genericMsg
         });
       }
 
@@ -1270,7 +1496,7 @@ router.post(
       res.json({
         status: 'success',
         code: 200,
-        message: 'Password reset link sent to email'
+        message: genericMsg
       });
 
     } catch (err) {
@@ -1475,28 +1701,73 @@ router.get(
 );
 
 // @route   POST /api/auth/resend-verification
-// @desc    Resend email verification token
-// @access  Private
+// @desc    Resend email verification token (supports authenticated user or login-page { email })
+// @access  Public/Private
 router.post(
   '/resend-verification',
-  auth,
+  otpRequestLimiter,
+  async (req, res, next) => {
+    const { optionalAuth } = require('../Middleware/auth');
+    optionalAuth(req, res, next);
+  },
   async (req, res) => {
     try {
-      const user = await User.findById(req.user.id);
-      if (!user) {
-        return res.status(404).json({
-          status: 'error',
-          code: 404,
-          message: 'User not found'
-        });
+      const genericVerificationMsg = 'If an unverified account exists for that email, a verification email has been sent.';
+      let user = null;
+      const isAuthenticated = !!(req.user && req.user.id);
+
+      if (isAuthenticated) {
+        user = await User.findById(req.user.id);
+        if (!user) {
+          return res.status(404).json({
+            status: 'error',
+            code: 404,
+            message: 'User not found'
+          });
+        }
+        if (user.is_email_verified) {
+          return res.status(400).json({
+            status: 'error',
+            code: 400,
+            message: 'Email is already verified'
+          });
+        }
+      } else {
+        const email = String((req.body || {}).email || '').trim().toLowerCase();
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          return res.status(400).json({
+            status: 'error',
+            code: 400,
+            message: 'Valid email is required'
+          });
+        }
+        user = await User.findByEmail(email);
+        if (!user || !user.is_active || user.is_email_verified) {
+          return res.json({
+            status: 'success',
+            code: 200,
+            message: genericVerificationMsg
+          });
+        }
       }
 
-      if (user.is_email_verified) {
-        return res.status(400).json({
-          status: 'error',
-          code: 400,
-          message: 'Email is already verified'
-        });
+      // Check 60-second resend cooldown on latest unused verification token
+      const recentToken = await pool.query(
+        `SELECT created_at FROM email_verification_tokens
+         WHERE user_id = $1 AND used = 0 AND expires_at > CURRENT_TIMESTAMP
+         ORDER BY created_at DESC LIMIT 1`,
+        [user.user_id]
+      );
+      if (recentToken.rows.length > 0 && recentToken.rows[0].created_at) {
+        const elapsed = Date.now() - new Date(recentToken.rows[0].created_at).getTime();
+        if (elapsed < 60 * 1000) {
+          const waitSeconds = Math.ceil((60 * 1000 - elapsed) / 1000);
+          return res.status(429).json({
+            status: 'error',
+            code: 429,
+            message: `Please wait ${waitSeconds} seconds before requesting another verification email.`
+          });
+        }
       }
 
       // Invalidate old tokens
@@ -1539,7 +1810,7 @@ router.post(
       res.json({
         status: 'success',
         code: 200,
-        message: 'Verification email sent'
+        message: isAuthenticated ? 'Verification email sent' : genericVerificationMsg
       });
 
     } catch (err) {
@@ -1697,9 +1968,51 @@ router.post('/google-login', async (req, res) => {
       }
     }
 
+    // Check if account is active (suspended users cannot log in via Google either)
+    if (!user.is_active) {
+      return res.status(403).json({
+        status: 'error',
+        code: 403,
+        message: 'Account is deactivated. Contact support.'
+      });
+    }
+
+    const actualRoleObj = await RoleModel.getById(user.role_id);
+    const effectiveRole = (actualRoleObj && actualRoleObj.role_name) || role;
+
+    // Admin accounts cannot bypass 2FA OTP via Google Sign-In
+    if (effectiveRole === 'ADMIN' || user.role_id === 1) {
+      const clientIp = req.ip || req.connection?.remoteAddress;
+      const userAgent = req.headers['user-agent'] || '';
+      const otpState = await issueAdminLoginOtp(user, clientIp, userAgent, { allowPendingReuse: true });
+      const verificationToken = generateTempAdminOtpToken(user, 'admin_2fa_otp');
+
+      return res.json({
+        status: 'success',
+        code: 200,
+        data: {
+          requiresOtp: true,
+          otpRequired: true,
+          verificationToken,
+          tempToken: verificationToken,
+          expiresIn: otpState.expiresIn,
+          retryAfter: otpState.retryAfter || 0,
+          user: {
+            userId: user.user_id,
+            fullName: user.full_name,
+            email: user.email,
+            role: 'ADMIN',
+            isEmailVerified: !!emailVerified,
+            firebaseUid
+          }
+        },
+        message: 'Admin 2FA OTP required. A 6-digit code has been sent to the trusted admin email.'
+      });
+    }
+
     // Check organization status for org roles
-    if (['HOSPITAL', 'BLOOD_BANK', 'NGO'].includes(role)) {
-      const roleObj = await RoleModel.getById(user.role_id);
+    if (['HOSPITAL', 'BLOOD_BANK', 'NGO'].includes(effectiveRole)) {
+      const roleObj = actualRoleObj;
       if (roleObj && roleObj.role_name === 'HOSPITAL') {
         const h = await pool.query('SELECT status FROM hospitals WHERE user_id = $1 ORDER BY id DESC LIMIT 1', [user.user_id]);
         const status = h.rows[0] ? h.rows[0].status : 'PENDING';
@@ -1926,6 +2239,591 @@ router.get(
         code: 500,
         message: 'Server error retrieving profile'
       });
+    }
+  }
+);
+
+// ============================================================================
+// ADMIN CREDENTIAL CHANGE OTP ROUTES
+// ============================================================================
+
+const CRED_OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
+const CRED_OTP_MAX_ATTEMPTS = 5;
+const CRED_OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
+
+// Middleware: authenticate either an active ADMIN access token OR a login-page admin credential/token
+async function authenticateAdminCredentialRequest(req, res, next) {
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.split(' ')[1];
+      let decoded;
+      try {
+        decoded = jwt.verify(token, process.env.JWT_SECRET);
+      } catch (err) {
+        return res.status(401).json({
+          status: 'error',
+          code: 401,
+          message: err.name === 'TokenExpiredError' ? 'Token expired' : 'Invalid token'
+        });
+      }
+      if (decoded.type !== 'access') {
+        return res.status(401).json({ status: 'error', code: 401, message: 'Invalid token type' });
+      }
+      const user = await User.findById(decoded.id);
+      if (!user) {
+        return res.status(401).json({ status: 'error', code: 401, message: 'User not found' });
+      }
+      if (!user.is_active) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Account is deactivated' });
+      }
+      if ((user.token_version || 0) !== (decoded.tv || 0)) {
+        return res.status(401).json({ status: 'error', code: 401, message: 'Session expired. Please log in again.' });
+      }
+      if (user.role_id !== 1) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Admin access required' });
+      }
+      req.user = { id: user.user_id, roleId: user.role_id, role: 'ADMIN' };
+      req.adminUser = user;
+      return next();
+    }
+
+    const credToken = (req.body && (req.body.credentialToken || req.body.verificationToken || req.body.tempToken)) || null;
+    if (credToken) {
+      let decoded;
+      try {
+        decoded = jwt.verify(credToken, process.env.JWT_SECRET);
+      } catch (_) {
+        return res.status(401).json({ status: 'error', code: 401, message: 'Invalid or expired credential verification session.' });
+      }
+      if (decoded.type !== 'temp_otp_verification' || decoded.purpose !== 'admin_credential_otp') {
+        return res.status(401).json({ status: 'error', code: 401, message: 'Invalid credential token type' });
+      }
+      const user = await User.findById(decoded.id);
+      if (!user || (user.token_version || 0) !== (decoded.tv || 0)) {
+        return res.status(401).json({ status: 'error', code: 401, message: 'Session expired. Please restart verification.' });
+      }
+      if (!user.is_active) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Account is deactivated' });
+      }
+      if (user.role_id !== 1) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Admin access required' });
+      }
+      req.user = { id: user.user_id, roleId: user.role_id, role: 'ADMIN' };
+      req.adminUser = user;
+      return next();
+    }
+
+    const email = req.body && (req.body.email || req.body.currentEmail);
+    const password = req.body && (req.body.password || req.body.currentPassword);
+    if (!email || !password) {
+      return res.status(401).json({
+        status: 'error',
+        code: 401,
+        message: 'Authentication token or admin email and current password are required.'
+      });
+    }
+
+    const user = await User.findByEmail(String(email).trim());
+    if (!user) {
+      return res.status(401).json({ status: 'error', code: 401, message: 'Invalid credentials' });
+    }
+    if (!user.is_active) {
+      return res.status(403).json({ status: 'error', code: 403, message: 'Account is deactivated' });
+    }
+    if (user.role_id !== 1) {
+      return res.status(403).json({ status: 'error', code: 403, message: 'Admin access required' });
+    }
+    const isMatch = await User.validateLogin(user.user_id, password);
+    if (!isMatch) {
+      return res.status(401).json({ status: 'error', code: 401, message: 'Invalid credentials' });
+    }
+
+    req.user = { id: user.user_id, roleId: user.role_id, role: 'ADMIN' };
+    req.adminUser = user;
+    req.credentialsAlreadyVerified = true;
+    next();
+  } catch (err) {
+    console.error('Admin credential auth error:', err);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error authenticating admin request' });
+  }
+}
+
+// @route   POST /api/auth/admin/credential/email-change/otp/send
+// @desc    Send OTP for admin email change
+// @access  Admin (authenticated OR login-page current email + password)
+router.post(
+  '/admin/credential/email-change/otp/send',
+  otpRequestLimiter,
+  authenticateAdminCredentialRequest,
+  [
+    body('newEmail').isEmail().withMessage('Valid new email required'),
+    body('password').optional().notEmpty().withMessage('Current password required'),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const normalizedNewEmail = String(req.body.newEmail).trim().toLowerCase();
+      const password = req.body.password || req.body.currentPassword;
+      const userId = req.user.id;
+      const clientIp = req.ip || req.connection?.remoteAddress;
+      const userAgent = req.headers['user-agent'] || '';
+
+      // Find user
+      const user = req.adminUser || await User.findById(userId);
+      if (!user || user.role_id !== 1) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Admin access required' });
+      }
+
+      if (!user.is_active) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Account is deactivated' });
+      }
+
+      // Verify current password (even for Bearer-authenticated sessions)
+      if (!req.credentialsAlreadyVerified) {
+        if (!password) {
+          return res.status(400).json({ status: 'error', code: 400, message: 'Current password required' });
+        }
+        const isMatch = await User.validateLogin(user.user_id, password);
+        if (!isMatch) {
+          return res.status(401).json({ status: 'error', code: 401, message: 'Invalid password' });
+        }
+      }
+
+      // Check if new email is already in use
+      if (normalizedNewEmail === String(user.email).toLowerCase()) {
+        return res.status(400).json({ status: 'error', code: 400, message: 'New email must be different from current email' });
+      }
+      const existingEmail = await User.findByEmail(normalizedNewEmail);
+      if (existingEmail) {
+        return res.status(409).json({ status: 'error', code: 409, message: 'Email already in use' });
+      }
+
+      // Check for existing unexpired, unverified OTP
+      const existingOtp = await pool.query(
+        `SELECT otp_id, expires_at, attempts, max_attempts, created_at
+         FROM admin_credential_otp_codes
+         WHERE user_id = $1 AND purpose = 'EMAIL_CHANGE' AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+         ORDER BY created_at DESC LIMIT 1`,
+        [userId]
+      );
+
+      if (existingOtp.rows.length > 0) {
+        const otpData = existingOtp.rows[0];
+        const timeSinceCreated = Date.now() - new Date(otpData.created_at).getTime();
+
+        if (otpData.attempts >= otpData.max_attempts) {
+          return res.status(429).json({
+            status: 'error', code: 429,
+            message: 'Maximum OTP attempts exceeded. Please wait for OTP to expire.'
+          });
+        }
+        if (timeSinceCreated < CRED_OTP_RESEND_COOLDOWN_MS) {
+          const waitSeconds = Math.ceil((CRED_OTP_RESEND_COOLDOWN_MS - timeSinceCreated) / 1000);
+          return res.status(429).json({
+            status: 'error', code: 429,
+            message: `Please wait ${waitSeconds} seconds before requesting a new OTP.`
+          });
+        }
+      }
+
+      // Generate new OTP
+      const otp = generateOTP();
+      const otpHash = hashOTP(otp);
+      const expiresAt = new Date(Date.now() + CRED_OTP_EXPIRY_MS);
+
+      // Expire existing unverified OTPs for this purpose (NEVER set verified_at)
+      await pool.query(
+        `UPDATE admin_credential_otp_codes
+         SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+         WHERE user_id = $1 AND purpose = 'EMAIL_CHANGE' AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP`,
+        [userId]
+      );
+
+      // Store new OTP with new email
+      await pool.query(
+        `INSERT INTO admin_credential_otp_codes (user_id, otp_hash, purpose, new_email, expires_at, max_attempts, ip_address, user_agent)
+         VALUES ($1, $2, 'EMAIL_CHANGE', $3, $4, $5, $6, $7)`,
+        [userId, otpHash, normalizedNewEmail, expiresAt, CRED_OTP_MAX_ATTEMPTS, clientIp, userAgent]
+      );
+
+      // Send OTP emails
+      const emailService = require('../services/email');
+      await emailService.sendImmediate({
+        to: ADMIN_TRUSTED_EMAIL,
+        template: 'admin_otp',
+        data: { name: user.full_name, code: otp, time: new Date().toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' }), ip: clientIp }
+      });
+      if (user.email !== ADMIN_TRUSTED_EMAIL) {
+        await emailService.sendImmediate({
+          to: user.email,
+          template: 'admin_otp',
+          data: { name: user.full_name, code: otp, time: new Date().toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' }), ip: clientIp }
+        });
+      }
+
+      const credentialToken = generateTempAdminOtpToken(user, 'admin_credential_otp', { credPurpose: 'EMAIL_CHANGE' });
+
+      res.json({
+        status: 'success', code: 200,
+        data: { message: 'OTP sent for email change', expiresIn: 300, credentialToken },
+        message: 'OTP sent successfully. Please check your email.'
+      });
+    } catch (err) {
+      console.error('Admin email change OTP send error:', err);
+      res.status(500).json({ status: 'error', code: 500, message: 'Server error sending OTP' });
+    }
+  }
+);
+
+// @route   POST /api/auth/admin/credential/password-change/otp/send
+// @desc    Send OTP for admin password change
+// @access  Admin (authenticated OR login-page current email + password)
+router.post(
+  '/admin/credential/password-change/otp/send',
+  otpRequestLimiter,
+  authenticateAdminCredentialRequest,
+  [
+    body('password').optional().notEmpty().withMessage('Current password required'),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const password = req.body.password || req.body.currentPassword;
+      const userId = req.user.id;
+      const clientIp = req.ip || req.connection?.remoteAddress;
+      const userAgent = req.headers['user-agent'] || '';
+
+      const user = req.adminUser || await User.findById(userId);
+      if (!user || user.role_id !== 1) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Admin access required' });
+      }
+      if (!user.is_active) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Account is deactivated' });
+      }
+
+      if (!req.credentialsAlreadyVerified) {
+        if (!password) {
+          return res.status(400).json({ status: 'error', code: 400, message: 'Current password required' });
+        }
+        const isMatch = await User.validateLogin(user.user_id, password);
+        if (!isMatch) {
+          return res.status(401).json({ status: 'error', code: 401, message: 'Invalid password' });
+        }
+      }
+
+      const existingOtp = await pool.query(
+        `SELECT otp_id, expires_at, attempts, max_attempts, created_at
+         FROM admin_credential_otp_codes
+         WHERE user_id = $1 AND purpose = 'PASSWORD_CHANGE' AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+         ORDER BY created_at DESC LIMIT 1`,
+        [userId]
+      );
+
+      if (existingOtp.rows.length > 0) {
+        const otpData = existingOtp.rows[0];
+        const timeSinceCreated = Date.now() - new Date(otpData.created_at).getTime();
+        if (otpData.attempts >= otpData.max_attempts) {
+          return res.status(429).json({ status: 'error', code: 429, message: 'Maximum OTP attempts exceeded.' });
+        }
+        if (timeSinceCreated < CRED_OTP_RESEND_COOLDOWN_MS) {
+          const waitSeconds = Math.ceil((CRED_OTP_RESEND_COOLDOWN_MS - timeSinceCreated) / 1000);
+          return res.status(429).json({ status: 'error', code: 429, message: `Please wait ${waitSeconds} seconds.` });
+        }
+      }
+
+      const otp = generateOTP();
+      const otpHash = hashOTP(otp);
+      const expiresAt = new Date(Date.now() + CRED_OTP_EXPIRY_MS);
+
+      await pool.query(
+        `UPDATE admin_credential_otp_codes
+         SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+         WHERE user_id = $1 AND purpose = 'PASSWORD_CHANGE' AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP`,
+        [userId]
+      );
+
+      await pool.query(
+        `INSERT INTO admin_credential_otp_codes (user_id, otp_hash, purpose, expires_at, max_attempts, ip_address, user_agent)
+         VALUES ($1, $2, 'PASSWORD_CHANGE', $3, $4, $5, $6)`,
+        [userId, otpHash, expiresAt, CRED_OTP_MAX_ATTEMPTS, clientIp, userAgent]
+      );
+
+      const emailService = require('../services/email');
+      await emailService.sendImmediate({
+        to: ADMIN_TRUSTED_EMAIL,
+        template: 'admin_otp',
+        data: { name: user.full_name, code: otp, time: new Date().toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' }), ip: clientIp }
+      });
+      if (user.email !== ADMIN_TRUSTED_EMAIL) {
+        await emailService.sendImmediate({
+          to: user.email,
+          template: 'admin_otp',
+          data: { name: user.full_name, code: otp, time: new Date().toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' }), ip: clientIp }
+        });
+      }
+
+      const credentialToken = generateTempAdminOtpToken(user, 'admin_credential_otp', { credPurpose: 'PASSWORD_CHANGE' });
+
+      res.json({
+        status: 'success', code: 200,
+        data: { message: 'OTP sent for password change', expiresIn: 300, credentialToken },
+        message: 'OTP sent successfully. Please check your email.'
+      });
+    } catch (err) {
+      console.error('Admin password change OTP send error:', err);
+      res.status(500).json({ status: 'error', code: 500, message: 'Server error sending OTP' });
+    }
+  }
+);
+
+// @route   POST /api/auth/admin/credential/otp/verify
+// @desc    Verify OTP for credential change
+// @access  Admin (authenticated OR credentialToken / login-page credentials)
+router.post(
+  '/admin/credential/otp/verify',
+  otpVerifyLimiter,
+  authenticateAdminCredentialRequest,
+  [
+    body('otp').isLength({ min: 6, max: 6 }).isNumeric().withMessage('Valid 6-digit OTP required'),
+    body('purpose').isIn(['EMAIL_CHANGE', 'PASSWORD_CHANGE']).withMessage('Invalid purpose'),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const { otp, purpose } = req.body;
+      const userId = req.user.id;
+
+      const user = req.adminUser || await User.findById(userId);
+      if (!user || user.role_id !== 1) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Admin access required' });
+      }
+
+      const otpResult = await pool.query(
+        `SELECT otp_id, otp_hash, attempts, max_attempts, expires_at, new_email
+         FROM admin_credential_otp_codes
+         WHERE user_id = $1 AND purpose = $2 AND verified_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+         ORDER BY created_at DESC LIMIT 1`,
+        [userId, purpose]
+      );
+
+      if (otpResult.rows.length === 0) {
+        return res.status(400).json({ status: 'error', code: 400, message: 'No valid OTP found. Please request a new one.' });
+      }
+
+      const otpData = otpResult.rows[0];
+      if (otpData.attempts >= otpData.max_attempts) {
+        await pool.query(
+          `UPDATE admin_credential_otp_codes SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE otp_id = $1`,
+          [otpData.otp_id]
+        );
+        return res.status(429).json({ status: 'error', code: 429, message: 'Maximum verification attempts exceeded.' });
+      }
+
+      const otpHash = hashOTP(otp);
+      const isValid = otpHash === otpData.otp_hash;
+
+      await pool.query(`UPDATE admin_credential_otp_codes SET attempts = attempts + 1 WHERE otp_id = $1`, [otpData.otp_id]);
+
+      if (!isValid) {
+        const remaining = Math.max(0, otpData.max_attempts - otpData.attempts - 1);
+        if (remaining === 0) {
+          await pool.query(
+            `UPDATE admin_credential_otp_codes SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE otp_id = $1`,
+            [otpData.otp_id]
+          );
+          return res.status(429).json({ status: 'error', code: 429, message: 'Maximum verification attempts exceeded.' });
+        }
+        return res.status(401).json({ status: 'error', code: 401, message: `Invalid OTP. ${remaining} attempts remaining.` });
+      }
+
+      // Mark OTP as verified (valid for 5 minutes to complete the change)
+      await pool.query(
+        `UPDATE admin_credential_otp_codes
+         SET verified_at = CURRENT_TIMESTAMP,
+             expires_at = CURRENT_TIMESTAMP + INTERVAL '5 minutes'
+         WHERE otp_id = $1`,
+        [otpData.otp_id]
+      );
+
+      const credentialToken = generateTempAdminOtpToken(user, 'admin_credential_otp', { credPurpose: purpose, verifiedOtpId: otpData.otp_id });
+
+      res.json({
+        status: 'success', code: 200,
+        data: { message: 'OTP verified successfully', purpose, newEmail: otpData.new_email || null, credentialToken },
+        message: 'OTP verified. You can now complete the change.'
+      });
+    } catch (err) {
+      console.error('Admin credential OTP verify error:', err);
+      res.status(500).json({ status: 'error', code: 500, message: 'Server error verifying OTP' });
+    }
+  }
+);
+
+// @route   POST /api/auth/admin/credential/email-change/complete
+// @desc    Complete admin email change after OTP verification
+// @access  Admin (authenticated OR credentialToken / login-page credentials)
+router.post(
+  '/admin/credential/email-change/complete',
+  otpVerifyLimiter,
+  authenticateAdminCredentialRequest,
+  [
+    body('newEmail').isEmail().withMessage('Valid new email required'),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const normalizedNewEmail = String(req.body.newEmail).trim().toLowerCase();
+      const userId = req.user.id;
+
+      const user = req.adminUser || await User.findById(userId);
+      if (!user || user.role_id !== 1) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Admin access required' });
+      }
+
+      // Check for unexpired, unconsumed verified OTP
+      const otpResult = await pool.query(
+        `SELECT otp_id, new_email FROM admin_credential_otp_codes
+         WHERE user_id = $1 AND purpose = 'EMAIL_CHANGE'
+           AND verified_at IS NOT NULL
+           AND expires_at > CURRENT_TIMESTAMP
+           AND otp_hash NOT LIKE 'CONSUMED:%'
+         ORDER BY verified_at DESC LIMIT 1`,
+        [userId]
+      );
+
+      if (otpResult.rows.length === 0) {
+        return res.status(400).json({ status: 'error', code: 400, message: 'No verified OTP found. Please verify OTP first.' });
+      }
+
+      if (!otpResult.rows[0].new_email || otpResult.rows[0].new_email.toLowerCase() !== normalizedNewEmail) {
+        return res.status(400).json({ status: 'error', code: 400, message: 'Email does not match verified OTP' });
+      }
+
+      // Check if email already in use
+      const existing = await User.findByEmail(normalizedNewEmail);
+      if (existing && existing.user_id !== userId) {
+        return res.status(409).json({ status: 'error', code: 409, message: 'Email already in use' });
+      }
+
+      // Consume verified OTP immediately (single-use)
+      await pool.query(
+        `UPDATE admin_credential_otp_codes
+         SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second',
+             otp_hash = 'CONSUMED:' || otp_hash
+         WHERE otp_id = $1`,
+        [otpResult.rows[0].otp_id]
+      );
+
+      // Update email and invalidate all sessions (require fresh login)
+      await pool.query(
+        `UPDATE users SET email = $1, pending_email = NULL, pending_email_verified_at = CURRENT_TIMESTAMP,
+         token_version = COALESCE(token_version, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = $2`,
+        [normalizedNewEmail, userId]
+      );
+
+      // Revoke all refresh tokens (force re-login)
+      await pool.query(
+        `UPDATE refresh_tokens SET revoked = 1, revoked_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND revoked = 0`,
+        [userId]
+      );
+
+      // Log the change
+      await pool.query(
+        `INSERT INTO audit_logs (action, entity_type, entity_id, changed_by, old_values, new_values, ip_address, severity)
+         VALUES ('ADMIN_EMAIL_CHANGE', 'USER', $1, $1, $2, $3, $4, 'INFO')`,
+        [userId, JSON.stringify({ email: user.email }), JSON.stringify({ email: normalizedNewEmail }), req.ip]
+      );
+
+      res.json({
+        status: 'success',
+        code: 200,
+        data: { requiresReLogin: true },
+        message: 'Email changed successfully. Please log in again.'
+      });
+    } catch (err) {
+      console.error('Admin email change complete error:', err);
+      res.status(500).json({ status: 'error', code: 500, message: 'Server error completing email change' });
+    }
+  }
+);
+
+// @route   POST /api/auth/admin/credential/password-change/complete
+// @desc    Complete admin password change after OTP verification
+// @access  Admin (authenticated OR credentialToken / login-page credentials)
+router.post(
+  '/admin/credential/password-change/complete',
+  otpVerifyLimiter,
+  authenticateAdminCredentialRequest,
+  [
+    body('newPassword').isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
+  ],
+  handleValidationErrors,
+  async (req, res) => {
+    try {
+      const { newPassword } = req.body;
+      const userId = req.user.id;
+
+      const user = req.adminUser || await User.findById(userId);
+      if (!user || user.role_id !== 1) {
+        return res.status(403).json({ status: 'error', code: 403, message: 'Admin access required' });
+      }
+
+      // Check for unexpired, unconsumed verified OTP
+      const otpResult = await pool.query(
+        `SELECT otp_id FROM admin_credential_otp_codes
+         WHERE user_id = $1 AND purpose = 'PASSWORD_CHANGE'
+           AND verified_at IS NOT NULL
+           AND expires_at > CURRENT_TIMESTAMP
+           AND otp_hash NOT LIKE 'CONSUMED:%'
+         ORDER BY verified_at DESC LIMIT 1`,
+        [userId]
+      );
+
+      if (otpResult.rows.length === 0) {
+        return res.status(400).json({ status: 'error', code: 400, message: 'No verified OTP found. Please verify OTP first.' });
+      }
+
+      // Consume verified OTP immediately (single-use)
+      await pool.query(
+        `UPDATE admin_credential_otp_codes
+         SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second',
+             otp_hash = 'CONSUMED:' || otp_hash
+         WHERE otp_id = $1`,
+        [otpResult.rows[0].otp_id]
+      );
+
+      // Hash new password securely
+      const passwordHash = await bcrypt.hash(newPassword, 12);
+
+      // Update password and increment token version
+      await pool.query(
+        `UPDATE users SET password_hash = $1, token_version = COALESCE(token_version, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = $2`,
+        [passwordHash, userId]
+      );
+
+      // Revoke all refresh tokens (force re-login)
+      await pool.query(
+        `UPDATE refresh_tokens SET revoked = 1, revoked_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND revoked = 0`,
+        [userId]
+      );
+
+      // Log the change
+      await pool.query(
+        `INSERT INTO audit_logs (action, entity_type, entity_id, changed_by, ip_address, severity)
+         VALUES ('ADMIN_PASSWORD_CHANGE', 'USER', $1, $1, $2, 'INFO')`,
+        [userId, req.ip]
+      );
+
+      res.json({
+        status: 'success',
+        code: 200,
+        data: { requiresReLogin: true },
+        message: 'Password changed successfully. Please log in again.'
+      });
+    } catch (err) {
+      console.error('Admin password change complete error:', err);
+      res.status(500).json({ status: 'error', code: 500, message: 'Server error completing password change' });
     }
   }
 );
