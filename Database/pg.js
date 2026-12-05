@@ -28,41 +28,63 @@ const dbConfig = useConnectionString
       password: process.env.DB_PASSWORD || '',
     };
 
-// Connection pool with optimal configuration for e-Blood application
+// Connection pool with optimal configuration for e-Blood application (cloud/Render resilient)
 const pool = new Pool({
   ...dbConfig,
-  max: parseInt(process.env.DB_POOL_MAX) || 20,
-  min: parseInt(process.env.DB_POOL_MIN) || 2,
-  idleTimeoutMillis: parseInt(process.env.DB_IDLE_TIMEOUT) || 30000,
-  connectionTimeoutMillis: parseInt(process.env.DB_CONNECTION_TIMEOUT) || 30000,
+  max: parseInt(process.env.DB_POOL_MAX, 10) || 20,
+  min: parseInt(process.env.DB_POOL_MIN, 10) || 0,
+  idleTimeoutMillis: parseInt(process.env.DB_IDLE_TIMEOUT, 10) || 10000,
+  connectionTimeoutMillis: parseInt(process.env.DB_CONNECTION_TIMEOUT, 10) || 30000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
   // Enable statement timeout for safety (30 seconds)
-  statement_timeout: parseInt(process.env.DB_STATEMENT_TIMEOUT) || 30000,
+  statement_timeout: parseInt(process.env.DB_STATEMENT_TIMEOUT, 10) || 30000,
 });
 
-// Handle pool-level errors to prevent uncaught exceptions from connection timeouts
+const TRANSIENT_CODES = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', '57P01', '57P02', '57P03']);
+function isTransientConnectionError(err) {
+  if (!err) return false;
+  if (err.code && TRANSIENT_CODES.has(err.code)) return true;
+  const msg = String(err.message || '');
+  return /ECONNRESET|Connection terminated unexpectedly|socket hang up|read ECONNRESET/i.test(msg);
+}
+
+// Handle pool-level errors to prevent uncaught exceptions from idle connection drops
 pool.on('error', (err) => {
-  console.error('PostgreSQL pool idle error:', err.message);
+  if (isTransientConnectionError(err)) {
+    console.warn('PostgreSQL idle connection closed by peer (pool will reconnect on demand):', err.message);
+  } else {
+    console.error('PostgreSQL pool idle error:', err.message);
+  }
 });
 
-// Query helper that automatically handles client acquisition and release
+// Query helper that automatically handles client acquisition, transient reconnects, and release
 async function query(text, params = [], options = {}) {
-  const client = await pool.connect();
-  try {
-    const start = Date.now();
-    const result = await client.query(text, params);
-    const duration = Date.now() - start;
-    
-    // Log slow queries in development
-    if (process.env.NODE_ENV !== 'production' && duration > 1000) {
-      console.log('Slow query (' + duration + 'ms):', text, params);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const client = await pool.connect();
+    let destroyClient = false;
+    try {
+      const start = Date.now();
+      const result = await client.query(text, params);
+      const duration = Date.now() - start;
+
+      // Log slow queries in development
+      if (process.env.NODE_ENV !== 'production' && duration > 1000) {
+        console.log('Slow query (' + duration + 'ms):', text, params);
+      }
+
+      return result;
+    } catch (err) {
+      if (attempt === 0 && isTransientConnectionError(err)) {
+        destroyClient = true;
+        console.warn('Retrying query after transient PostgreSQL connection drop:', err.message);
+        continue;
+      }
+      console.error('Query error:', err.message, text);
+      throw err;
+    } finally {
+      client.release(destroyClient);
     }
-    
-    return result;
-  } catch (err) {
-    console.error('Query error:', err.message, text);
-    throw err;
-  } finally {
-    client.release();
   }
 }
 

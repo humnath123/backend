@@ -130,12 +130,32 @@ router.get('/id-card/:userId', auth, async (req, res) => {
   }
 });
 
+// Sanitize text for pdf-lib StandardFonts (WinAnsi encoding) so null/undefined or non-Latin characters never crash PDF generation
+function safePdfText(val, fallback = 'N/A') {
+  if (val === null || val === undefined) return fallback;
+  const str = String(val).trim();
+  if (!str) return fallback;
+  // Replace characters outside printable Latin-1 / common WinAnsi range with '?'
+  return str.replace(/[^\x20-\x7E\xA0-\xFF]/g, '?');
+}
+
+// Allow Bearer header OR ?token= query parameter for browser PDF download links
+function authHeaderOrQuery(req, res, next) {
+  if (!req.headers.authorization && req.query && req.query.token) {
+    req.headers.authorization = `Bearer ${String(req.query.token).trim()}`;
+  }
+  return auth(req, res, next);
+}
+
 // @route   GET /api/donor/id-card/:userId/download
 // @desc    Download donor ID card as PDF
 // @access  Private (donor themselves, hospital, blood bank, admin)
-router.get('/id-card/:userId/download', auth, async (req, res) => {
+router.get('/id-card/:userId/download', authHeaderOrQuery, async (req, res) => {
   try {
-    const targetUserId = parseInt(req.params.userId);
+    const targetUserId = parseInt(req.params.userId, 10);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Valid user ID required' });
+    }
     const requestingUserId = req.user.id;
     const requestingRoleId = req.user.roleId;
 
@@ -166,76 +186,127 @@ router.get('/id-card/:userId/download', auth, async (req, res) => {
     const qrData = JSON.stringify({ v: 1, id: donorId, t: verificationToken, ts: Date.now() });
     const qrCodeBuffer = await QRCode.toBuffer(qrData, { width: 300, margin: 2 });
 
-    // Generate PDF
+    // Generate certificate-style Donor ID PDF
     const { PDFDocument, rgb, StandardFonts } = require('pdf-lib');
     const pdfDoc = await PDFDocument.create();
-    const page = pdfDoc.addPage([400, 250]);
+    const page = pdfDoc.addPage([640, 420]);
     const { width, height } = page.getSize();
     const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    const serifBold = await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
+    const serifItalic = await pdfDoc.embedFont(StandardFonts.TimesRomanItalic);
 
-    // Background
-    page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(1, 0.99, 0.96) });
-    // Border
-    page.drawRectangle({ x: 10, y: 10, width: width - 20, height: height - 20, borderColor: rgb(0.65, 0, 0.05), borderWidth: 3 });
-    // Header bar
-    page.drawRectangle({ x: 10, y: height - 70, width: width - 20, height: 60, color: rgb(0.65, 0, 0.05) });
-    page.drawText('eBLOOD DIGITAL DONOR ID', { x: 30, y: height - 50, size: 18, font: fontBold, color: rgb(1, 1, 1) });
-    page.drawText('Connecting Donors. Saving Lives.', { x: 30, y: height - 70, size: 10, font, color: rgb(1, 1, 1) });
+    const crimson = rgb(0.62, 0.05, 0.10);
+    const gold = rgb(0.82, 0.63, 0.16);
+    const parchment = rgb(0.992, 0.984, 0.965);
+    const darkInk = rgb(0.12, 0.12, 0.14);
+    const mutedInk = rgb(0.42, 0.42, 0.46);
 
-    // Photo placeholder
-    if (donor.photo_url) {
-      try {
-        // Could embed actual photo if needed
-      } catch (e) {}
-    }
-    page.drawRectangle({ x: 30, y: height - 180, width: 80, height: 100, borderColor: rgb(0.8, 0.8, 0.8), borderWidth: 1 });
-    page.drawText('PHOTO', { x: 45, y: height - 140, size: 10, font, color: rgb(0.5, 0.5, 0.5) });
+    // Parchment background & double certificate border (crimson outer + gold inner)
+    page.drawRectangle({ x: 0, y: 0, width, height, color: parchment });
+    page.drawRectangle({ x: 14, y: 14, width: width - 28, height: height - 28, borderColor: crimson, borderWidth: 3 });
+    page.drawRectangle({ x: 22, y: 22, width: width - 44, height: height - 44, borderColor: gold, borderWidth: 1.2 });
 
-    // Donor info
-    let y = height - 90;
-    const labelStyle = { size: 9, font, color: rgb(0.4, 0.4, 0.4) };
-    const valueStyle = { size: 12, font: fontBold, color: rgb(0.1, 0.1, 0.1) };
-
-    const fields = [
-      ['Donor ID', donorId],
-      ['Full Name', donor.full_name],
-      ['Blood Group', donor.blood_group],
-      ['Total Donations', String(donor.total_donations || 0)],
-      ['Registration Date', donor.created_at ? new Date(donor.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : 'N/A'],
-      ['Verification', donor.health_screening_status === 'CLEARED' ? 'VERIFIED' : 'PENDING'],
-      ['Available to Donate', donor.available_to_donate ? 'Yes' : 'No'],
-      ['Last Donation', donor.last_donation_date ? new Date(donor.last_donation_date).toLocaleDateString() : 'Never'],
-      ['Next Eligible', donor.next_eligible_date ? new Date(donor.next_eligible_date).toLocaleDateString() : 'N/A'],
-      ['District', donor.district || 'N/A'],
-      ['Mobile', donor.mobile],
-      ['Email', donor.email]
-    ];
-
-    fields.forEach(([label, value]) => {
-      page.drawText(label, { x: 130, y, ...labelStyle });
-      page.drawText(value, { x: 130, y: y - 14, ...valueStyle });
-      y -= 28;
+    // Subtle gold corner ornaments
+    const cornerSize = 10;
+    [
+      [22, height - 22 - cornerSize],
+      [width - 22 - cornerSize, height - 22 - cornerSize],
+      [22, 22],
+      [width - 22 - cornerSize, 22],
+    ].forEach(([cx, cy]) => {
+      page.drawRectangle({ x: cx, y: cy, width: cornerSize, height: cornerSize, borderColor: gold, borderWidth: 1.2, color: parchment });
     });
 
-    // QR Code
-    const qrImage = await pdfDoc.embedPng(qrCodeBuffer);
-    page.drawImage(qrImage, { x: width - 110, y: 30, width: 80, height: 80 });
-    page.drawText('Scan to Verify', { x: width - 110, y: 20, size: 8, font, color: rgb(0.4, 0.4, 0.4) });
-    page.drawText(donorId, { x: width - 110, y: 10, size: 7, font, color: rgb(0.4, 0.4, 0.4) });
+    // Header banner with gold bottom trim
+    page.drawRectangle({ x: 22, y: height - 92, width: width - 44, height: 70, color: crimson });
+    page.drawRectangle({ x: 22, y: height - 94, width: width - 44, height: 2.2, color: gold });
+    page.drawText('eBLOOD OFFICIAL DONOR CREDENTIAL', { x: 40, y: height - 52, size: 17, font: serifBold, color: rgb(1, 1, 1) });
+    page.drawText('Certificate of Verified Blood Donor Identity  |  Connecting Donors. Saving Lives.', {
+      x: 40, y: height - 72, size: 9.5, font: serifItalic, color: rgb(1, 0.92, 0.88),
+    });
 
-    // Footer
-    page.drawText('eBlood • Official Digital Donor Identification', { x: 30, y: 20, size: 8, font, color: rgb(0.5, 0.5, 0.5) });
-    page.drawText(`Issued: ${new Date().toLocaleDateString()}`, { x: 30, y: 10, size: 7, font, color: rgb(0.5, 0.5, 0.5) });
+    // Official blood-group seal on right side of header
+    page.drawCircle({ x: width - 68, y: height - 57, size: 24, color: rgb(1, 1, 1), borderColor: gold, borderWidth: 2 });
+    const bgText = safePdfText(donor.blood_group, 'N/A');
+    const bgWidth = fontBold.widthOfTextAtSize(bgText, 14);
+    page.drawText(bgText, { x: width - 68 - bgWidth / 2, y: height - 62, size: 14, font: fontBold, color: crimson });
+
+    // Hero Nameplate & Verification Status Pill
+    page.drawText('THIS CREDENTIAL IS PROUDLY ISSUED TO', { x: 40, y: height - 120, size: 8, font: fontBold, color: gold });
+    page.drawText(safePdfText(donor.full_name, 'Valued Donor').slice(0, 36), {
+      x: 40, y: height - 144, size: 21, font: serifBold, color: darkInk,
+    });
+
+    const isVerified = donor.health_screening_status === 'CLEARED';
+    const isPending = donor.health_screening_status === 'PENDING';
+    const badgeLabel = isVerified ? 'VERIFIED DONOR' : isPending ? 'PENDING SCREENING' : 'REGISTERED DONOR';
+    const badgeBg = isVerified ? rgb(0.08, 0.50, 0.24) : isPending ? rgb(0.76, 0.47, 0.05) : rgb(0.35, 0.38, 0.44);
+    page.drawRectangle({ x: width - 170, y: height - 146, width: 130, height: 22, color: badgeBg });
+    const badgeTextWidth = fontBold.widthOfTextAtSize(badgeLabel, 8.5);
+    page.drawText(badgeLabel, { x: width - 105 - badgeTextWidth / 2, y: height - 138, size: 8.5, font: fontBold, color: rgb(1, 1, 1) });
+
+    // Gold divider under nameplate
+    page.drawRectangle({ x: 40, y: height - 158, width: width - 80, height: 1, color: gold });
+
+    // Left Column: QR Verification Frame
+    page.drawRectangle({ x: 40, y: 78, width: 120, height: 162, color: rgb(1, 1, 1), borderColor: gold, borderWidth: 1.2 });
+    const qrImage = await pdfDoc.embedPng(qrCodeBuffer);
+    page.drawImage(qrImage, { x: 52, y: 128, width: 96, height: 96 });
+    page.drawText('SCAN TO VERIFY', { x: 64, y: 112, size: 7.5, font: fontBold, color: crimson });
+    page.drawText(donorId, { x: 60, y: 96, size: 8.5, font: fontBold, color: darkInk });
+    page.drawText(verificationToken.slice(0, 14), { x: 56, y: 84, size: 7, font, color: mutedInk });
+
+    // Right Area: Structured 2-column Details Panel
+    const labelStyle = { size: 7.8, font: fontBold, color: mutedInk };
+    const valueStyle = { size: 10.5, font: fontBold, color: darkInk };
+
+    const leftFields = [
+      ['DONOR ID', donorId],
+      ['BLOOD GROUP', bgText],
+      ['TOTAL DONATIONS', String(donor.total_donations || 0)],
+      ['AVAILABLE TO DONATE', donor.available_to_donate ? 'Yes (Active)' : 'No'],
+      ['DISTRICT / PROVINCE', safePdfText(donor.district ? `${donor.district}${donor.province ? `, ${donor.province}` : ''}` : donor.province)],
+    ];
+
+    const rightFields = [
+      ['REGISTRATION DATE', donor.created_at ? new Date(donor.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : 'N/A'],
+      ['LAST DONATION', donor.last_donation_date ? new Date(donor.last_donation_date).toLocaleDateString('en-US') : 'Never'],
+      ['NEXT ELIGIBLE DATE', donor.next_eligible_date ? new Date(donor.next_eligible_date).toLocaleDateString('en-US') : 'Eligible / N/A'],
+      ['MOBILE', safePdfText(donor.mobile)],
+      ['EMAIL', safePdfText(donor.email)],
+    ];
+
+    leftFields.forEach(([label, value], idx) => {
+      const rowY = height - 182 - idx * 33;
+      page.drawText(label, { x: 182, y: rowY, ...labelStyle });
+      page.drawText(safePdfText(value).slice(0, 28), { x: 182, y: rowY - 13, ...valueStyle });
+    });
+
+    rightFields.forEach(([label, value], idx) => {
+      const rowY = height - 182 - idx * 33;
+      page.drawText(label, { x: 398, y: rowY, ...labelStyle });
+      page.drawText(safePdfText(value).slice(0, 28), { x: 398, y: rowY - 13, ...valueStyle });
+    });
+
+    // Official Certificate Footer & Signatory Line
+    page.drawRectangle({ x: 40, y: 62, width: width - 80, height: 0.75, color: rgb(0.85, 0.80, 0.72) });
+    page.drawText('eBlood National Blood Registry', { x: 40, y: 45, size: 9, font: serifBold, color: crimson });
+    page.drawText('Authorized Digital Identification Certificate', { x: 40, y: 33, size: 7.5, font: serifItalic, color: mutedInk });
+    page.drawText(`Issued: ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}`, {
+      x: width - 165, y: 45, size: 8.5, font: fontBold, color: darkInk,
+    });
+    page.drawText(`Verify ID: ${donorId}`, { x: width - 165, y: 33, size: 7.5, font, color: mutedInk });
 
     const pdfBytes = await pdfDoc.save();
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${donorId}.pdf"`);
+    res.setHeader('Content-Length', pdfBytes.length);
     res.send(Buffer.from(pdfBytes));
   } catch (err) {
     console.error('Donor ID card download error:', err);
-    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error generating donor ID PDF' });
   }
 });
 
