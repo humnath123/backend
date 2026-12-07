@@ -413,8 +413,10 @@ const hospitalCollectionBody = Joi.object({
 
 const hospitalRequestUpdate = Joi.object({
   status: Joi.string().valid(
-    'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'SEARCHING_INVENTORY',
-    'SEARCHING_DONORS', 'DONOR_FOUND', 'BLOOD_RESERVED', 'DELIVERED', 'COMPLETED'
+    'PENDING', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'CANCELLED', 'EXPIRED',
+    'SEARCHING_INVENTORY', 'SEARCHING_DONORS', 'DONOR_FOUND',
+    'DONATION_SCHEDULED', 'DONATION_COMPLETED', 'BLOOD_RESERVED',
+    'IN_TRANSIT', 'DELIVERED', 'COMPLETED'
   ).required(),
   note: Joi.string().trim().max(300).allow('', null),
 });

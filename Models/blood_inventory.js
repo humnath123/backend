@@ -44,41 +44,47 @@ async function findById(inventoryId) {
 
 async function create(data) {
   try {
-    const inventoryId = data.inventory_id || 0;
     const group = data.group;
     const component_type = data.component_type;
     const batch_reference = data.batch_reference;
-    const quantity = data.quantity;
+    const quantity = Number(data.quantity);
     const collected_date = data.collected_date;
     const expiry_date = data.expiry_date;
-    
-    // Default status: QUARANTINED (new collections start here)
+    const blood_bank_id = data.blood_bank_id || null;
+    const available_quantity = data.available_quantity ?? quantity;
+    const reserved_quantity = data.reserved_quantity ?? 0;
+    const quarantined_quantity = data.quarantined_quantity ?? 0;
+    const damaged_quantity = data.damaged_quantity ?? 0;
+
     const status = data.status || 'QUARANTINED';
-    
+
     const result = await pool.query(
       `INSERT INTO blood_inventory (
-        inventory_id, batch_reference, group_name, component_type, 
+        blood_bank_id, batch_reference, group_name, component_type,
         quantity, available_quantity, reserved_quantity, quarantined_quantity,
         damaged_quantity, collected_date, expiry_date, status, last_updated
       ) VALUES (
-        $1, $2, $3, $4, 
-        $5, 0, 0, 0, 0, 
-        $6, $7, $8, CURRENT_TIMESTAMP
-      ) RETURNING *`,
+        $1, $2, $3, $4,
+        $5, $6, $7, $8, $9,
+        $10, $11, $12, CURRENT_TIMESTAMP
+      ) RETURNING inventory_id`,
       [
-        inventoryId,
+        blood_bank_id,
         batch_reference,
         group,
         component_type,
         quantity,
+        available_quantity,
+        reserved_quantity,
+        quarantined_quantity,
+        damaged_quantity,
         collected_date,
         expiry_date,
         status
       ]
     );
-    
-    // Return the created inventory
-    return await findById(inventoryId);
+
+    return await findById(result.rows[0].inventory_id);
   } catch (err) {
     console.error('Error creating inventory:', err);
     throw err;

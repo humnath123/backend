@@ -240,6 +240,9 @@ router.get(
     ok(res, {
       emergencyRequests: requests.rows,
       activeBroadcasts: broadcasts.rows,
+      activeSosCount: requests.rows.length,
+      activeBroadcastCount: broadcasts.rows.length,
+      activeBroadcastsCount: broadcasts.rows.length,
     }, 'Active emergencies retrieved');
   })
 );

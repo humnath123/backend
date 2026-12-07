@@ -183,20 +183,43 @@ router.get(
 router.post(
   '/',
   [
-    body('group').isIn(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'])
+    body('group').optional().isIn(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']),
+    body('blood_group').optional().isIn(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']),
+    body().custom((value) => {
+      if (!value.group && !value.blood_group) throw new Error('Valid blood group required');
+      return true;
+    })
       .withMessage('Valid blood group required'),
-    body('component_type').isIn(['Whole Blood', 'PRBC', 'Platelets', 'FFP'])
+    body('component_type').optional().isIn(['Whole Blood', 'PRBC', 'Platelets', 'FFP'])
       .withMessage('Valid component type required'),
-    body('batch_reference').notEmpty().withMessage('Batch reference required'),
-    body('quantity').isInt({ min: 1 }).withMessage('Quantity must be at least 1'),
-    body('collected_date').notEmpty().withMessage('Collected date required'),
-    body('expiry_date').notEmpty().withMessage('Expiry date required'),
+    body('batch_reference').optional().notEmpty().withMessage('Batch reference required'),
+    body('quantity').optional().isInt({ min: 1 }).withMessage('Quantity must be at least 1'),
+    body('units').optional().isInt({ min: 1 }).withMessage('Quantity must be at least 1'),
+    body('collected_date').optional().notEmpty().withMessage('Collected date required'),
+    body('collection_date').optional().notEmpty().withMessage('Collected date required'),
+    body('expiry_date').optional().notEmpty().withMessage('Expiry date required'),
     body('status').optional().isIn(['QUARANTINED', 'TESTING', 'AVAILABLE', 'RESERVED', 'TRANSFERRING', 'DELIVERED', 'EXPIRED', 'WASTED']),
   ],
   handleValidationErrors,
   async (req, res) => {
     try {
-      const { group, component_type, batch_reference, quantity, collected_date, expiry_date, status } = req.body;
+      const group = req.body.group || req.body.blood_group;
+      const component_type = req.body.component_type || 'Whole Blood';
+      const quantity = Number(req.body.quantity ?? req.body.units);
+      const collected_date = req.body.collected_date || req.body.collection_date || new Date().toISOString().slice(0, 10);
+      const expiry_date = req.body.expiry_date;
+      const status = req.body.status || 'AVAILABLE';
+      const batch_reference = req.body.batch_reference ||
+        `BB-${Date.now()}-${group.replace('+', 'P').replace('-', 'N')}`;
+      const blood_bank_id = req.body.facility_id || req.body.blood_bank_id || null;
+
+      if (!Number.isInteger(quantity) || quantity < 1) {
+        return res.status(400).json({
+          status: 'error',
+          code: 400,
+          message: 'Quantity must be at least 1',
+        });
+      }
       
       // Validate expiry date is in future
       const collected = new Date(collected_date);
@@ -217,8 +240,9 @@ router.post(
         component_type,
         batch_reference,
         quantity,
-        available_quantity: 0, // Will be updated after testing
-        quarantined_quantity: 0,
+        blood_bank_id,
+        available_quantity: status === 'AVAILABLE' ? quantity : 0,
+        quarantined_quantity: status === 'QUARANTINED' ? quantity : 0,
         damaged_quantity: 0,
         collected_date,
         expiry_date,
@@ -231,14 +255,35 @@ router.post(
         data: { inventory },
         message: 'Blood stock added successfully. New collections start in QUARANTINED status until tests pass.'
       });
-    } catch (err) {
-      console.error('Add inventory error:', err);
-      res.status(500).json({
-        status: 'error',
-        code: 500,
-        message: 'Server error adding blood stock'
-      });
-    }
+     } catch (err) {
+       console.error('ADD BLOOD STOCK ERROR:', err);
+       console.error('code:', err.code, 'detail:', err.detail, 'column:', err.column, 'constraint:', err.constraint, 'table:', err.table);
+       const pgCode = err.code;
+       let httpStatus = 500;
+       let message = 'Unable to add blood stock';
+       if (pgCode === '23502') {
+         httpStatus = 400;
+         message = `Missing required database value${err.column ? `: ${err.column}` : ''}`;
+       } else if (pgCode === '23503') {
+         httpStatus = 400;
+         message = 'The selected facility or referenced record does not exist';
+       } else if (pgCode === '23505') {
+         httpStatus = 409;
+         message = 'A stock batch with this reference already exists';
+       } else if (pgCode === '23514') {
+         httpStatus = 400;
+         message = 'The stock value does not satisfy the inventory constraints';
+       }
+       res.status(httpStatus).json({
+         status: 'error',
+         code: httpStatus,
+         message,
+         detail: err.detail || err.message,
+         database: process.env.NODE_ENV === 'development'
+           ? { code: pgCode, column: err.column, constraint: err.constraint, table: err.table }
+           : undefined,
+       });
+     }
   }
 );
 
