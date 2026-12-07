@@ -168,6 +168,7 @@ app.get('/', (req, res) => {
 
 // Health check route
 app.get('/health', healthCheckHandler);
+app.get('/api/health', healthCheckHandler);
 
 // API docs
 // The "Servers" dropdown is rebuilt per request from the host actually being

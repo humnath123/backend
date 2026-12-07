@@ -99,12 +99,52 @@ router.patch('/customer/availability', auth, async (req, res) => {
   }
 });
 
+router.patch('/customer/location', auth, async (req, res) => {
+  try {
+    const { latitude, longitude, district, address } = req.body || {};
+    if (latitude !== undefined && (!Number.isFinite(Number(latitude)) || Number(latitude) < -90 || Number(latitude) > 90)) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Valid latitude required' });
+    }
+    if (longitude !== undefined && (!Number.isFinite(Number(longitude)) || Number(longitude) < -180 || Number(longitude) > 180)) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Valid longitude required' });
+    }
+    await pool.query(
+      `UPDATE users SET gps_lat = $1, gps_lng = $2,
+              district = COALESCE($3, district), address = COALESCE($4, address),
+              updated_at = CURRENT_TIMESTAMP
+       WHERE user_id = $5`,
+      [
+        latitude !== undefined ? Number(latitude) : null,
+        longitude !== undefined ? Number(longitude) : null,
+        district || null,
+        address || null,
+        req.user.id,
+      ]
+    );
+    res.json({
+      status: 'success',
+      code: 200,
+      data: { latitude, longitude, district, address },
+      message: 'Location updated',
+    });
+  } catch (e) {
+    console.error('customer/location error:', e);
+    res.status(500).json({
+      status: 'error',
+      code: 500,
+      message: 'Unable to update location',
+      detail: e.detail || e.message,
+    });
+  }
+});
+
 // @route PATCH /api/customer/profile-details
 // @desc    Update donor profile details (name, DOB, blood group, gender, address, etc.)
 // @access  Private (Customer)
 router.patch(
   '/customer/profile-details',
   [
+    auth,
     body('fullName').optional().trim().notEmpty().withMessage('Full name cannot be empty'),
     body('dateOfBirth').optional().isISO8601().toDate().withMessage('Valid date of birth required'),
     body('bloodGroup').optional().isIn(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']).withMessage('Valid blood group required'),
@@ -417,6 +457,39 @@ router.get('/donations', auth, async (req, res) => {
     res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
   }
 });
+
+router.get(
+  '/donations/manage',
+  auth,
+  checkRole(['HOSPITAL', 'BLOOD_BANK', 'ADMIN']),
+  async (req, res) => {
+    try {
+      const r = await pool.query(
+        `SELECT dr.*, u.full_name AS donor_name, u.blood_group AS donor_blood_group,
+                h.name AS hospital_name
+         FROM donation_records dr
+         LEFT JOIN users u ON u.user_id = dr.donor_user_id
+         LEFT JOIN hospitals h ON h.id = dr.hospital_org_id
+         ORDER BY dr.donation_date DESC
+         LIMIT 200`
+      );
+      res.json({
+        status: 'success',
+        code: 200,
+        data: { donations: r.rows },
+        message: 'Staff donations retrieved',
+      });
+    } catch (e) {
+      console.error('staff donations error:', e);
+      res.status(500).json({
+        status: 'error',
+        code: 500,
+        message: 'Unable to retrieve staff donations',
+        detail: e.detail || e.message,
+      });
+    }
+  }
+);
 
 // @route POST /api/donations  (create offer / schedule)
 router.post('/donations', auth, async (req, res) => {

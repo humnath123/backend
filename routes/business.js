@@ -38,6 +38,63 @@ router.post('/businesses/register', async (req, res) => {
 });
 
 // Admin
+router.post(
+  '/businesses/:id/resubmit',
+  auth,
+  checkRole(['BUSINESS']),
+  async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const owned = await pool.query(
+        `SELECT id FROM businesses WHERE id = $1 AND user_id = $2`,
+        [id, req.user.id]
+      );
+      if (!owned.rows.length) {
+        return res.status(403).json({
+          status: 'error',
+          code: 403,
+          message: 'You do not own this business registration',
+        });
+      }
+      const b = req.body || {};
+      const r = await pool.query(
+        `UPDATE businesses
+         SET name = COALESCE($1, name),
+             official_email = COALESCE($2, official_email),
+             status = 'PENDING',
+             rejection_reason = NULL,
+             reviewed_by = NULL,
+             reviewed_at = NULL,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $3
+         RETURNING id, name, official_email, status`,
+        [b.name || null, b.official_email || b.email || null, id]
+      );
+      res.json({
+        status: 'success',
+        code: 200,
+        data: r.rows[0],
+        message: 'Business resubmitted for approval',
+      });
+    } catch (e) {
+      if (e.code === '23505') {
+        return res.status(409).json({
+          status: 'error',
+          code: 409,
+          message: 'That official email is already registered',
+        });
+      }
+      console.error('business resubmit error:', e);
+      res.status(500).json({
+        status: 'error',
+        code: 500,
+        message: 'Unable to resubmit business',
+        detail: e.detail || e.message,
+      });
+    }
+  }
+);
+
 router.get('/businesses/admin/pending', auth, checkRole(['ADMIN']), async (req, res) => {
   const r = await pool.query(`SELECT id, name, official_email, status FROM businesses WHERE status='PENDING' ORDER BY created_at`);
   res.json({ status: 'success', code: 200, data: r.rows, message: 'Pending businesses' });
