@@ -39,6 +39,69 @@ const COMPONENT_DEFINITIONS = {
   'O-': { groups: ['O-'], description: 'O Negative Whole Blood' }
 };
 
+router.get('/facilities', async (req, res) => {
+  try {
+    const [hospitals, banks, ngos] = await Promise.all([
+      pool.query(`SELECT id, name, 'HOSPITAL' AS type FROM hospitals WHERE status = 'APPROVED' ORDER BY name`),
+      pool.query(`SELECT id, name, 'BLOOD_BANK' AS type FROM blood_banks WHERE status = 'APPROVED' ORDER BY name`),
+      pool.query(`SELECT id, name, 'NGO' AS type FROM ngos WHERE status IN ('VERIFIED', 'PENDING_VERIFICATION') ORDER BY name`),
+    ]);
+    const facilities = [
+      ...banks.rows.map(row => ({ ...row, id: row.id, facility_id: row.id })),
+      ...hospitals.rows,
+      ...ngos.rows,
+    ];
+    res.json({ status: 'success', code: 200, data: { facilities }, message: 'Facilities retrieved successfully' });
+  } catch (err) {
+    console.error('Get inventory facilities error:', {
+      message: err.message,
+      code: err.code,
+      detail: err.detail,
+      column: err.column,
+    });
+    res.status(500).json({
+      status: 'error',
+      code: 500,
+      message: 'Unable to retrieve available facilities',
+      detail: err.message,
+    });
+  }
+});
+
+router.get('/batches', async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT bi.inventory_id, bi.blood_bank_id, bi.batch_reference, bi.group_name,
+              bi.component_type, bi.quantity, bi.available_quantity,
+              bi.collected_date, bi.expiry_date, bi.status, bi.last_updated,
+              COALESCE(bb.name, h.name, 'Network Facility') AS facility_name
+       FROM blood_inventory bi
+       LEFT JOIN blood_banks bb ON bb.id = bi.blood_bank_id
+       LEFT JOIN hospitals h ON h.id = bi.blood_bank_id
+       ORDER BY bi.last_updated DESC NULLS LAST, bi.inventory_id DESC`
+    );
+    res.json({
+      status: 'success',
+      code: 200,
+      data: { batches: r.rows },
+      message: 'Inventory batches retrieved successfully',
+    });
+  } catch (err) {
+    console.error('Get inventory batches error:', {
+      message: err.message,
+      code: err.code,
+      detail: err.detail,
+      column: err.column,
+    });
+    res.status(500).json({
+      status: 'error',
+      code: 500,
+      message: 'Unable to retrieve inventory batches',
+      detail: err.message,
+    });
+  }
+});
+
 // @route   GET /api/inventory/groups
 // @desc    Get all blood groups and components
 // @access  Private (ADMIN/BLOOD_BANK)
@@ -211,7 +274,13 @@ router.post(
       const status = req.body.status || 'AVAILABLE';
       const batch_reference = req.body.batch_reference ||
         `BB-${Date.now()}-${group.replace('+', 'P').replace('-', 'N')}`;
-      const blood_bank_id = req.body.facility_id || req.body.blood_bank_id || null;
+      const bloodBankCandidate =
+        req.body.facility_type === 'BLOOD_BANK'
+          ? (req.body.blood_bank_id || req.body.facility_id)
+          : req.body.blood_bank_id;
+      const blood_bank_id = bloodBankCandidate && Number(bloodBankCandidate) > 0
+        ? Number(bloodBankCandidate)
+        : null;
 
       if (!Number.isInteger(quantity) || quantity < 1) {
         return res.status(400).json({
