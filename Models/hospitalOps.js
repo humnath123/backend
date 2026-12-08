@@ -439,8 +439,8 @@ async function markAlertRead(hospitalId, alertId) {
 
 /**
  * Recompute EXPIRY and LOW_STOCK alerts from the current inventory and par
- * levels. Idempotent: an identical unread alert from the last day is not
- * duplicated.
+ * levels. Dismissed alerts remain suppressed for a day while the same
+ * condition persists.
  */
 async function refreshAlerts(hospitalId) {
   const expiry = await query(
@@ -483,7 +483,7 @@ async function refreshAlerts(hospitalId) {
 async function insertAlertIfNew(hospitalId, kind, severity, title, payload) {
   const exists = await query(
     `SELECT 1 FROM hospital_alerts
-     WHERE hospital_id = $1 AND kind = $2 AND title = $3 AND read_at IS NULL
+     WHERE hospital_id = $1 AND kind = $2 AND title = $3
        AND created_at > CURRENT_TIMESTAMP - interval '1 day'
      LIMIT 1`,
     [hospitalId, kind, title]
