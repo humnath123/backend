@@ -229,6 +229,27 @@ describe('Schema/type bug fixes', () => {
 });
 
 describe('Validators and Preferences handler', () => {
+  test('lab result PDF builder creates a readable PDF document', async () => {
+    const customer = require('../routes/customer');
+    const pdf = await customer.buildDonationLabReportPdf({
+      donationId: 5,
+      donorName: 'Test Donor',
+      bloodGroup: 'O+',
+      component: 'Whole Blood',
+      units: 1,
+      donationDate: '2026-12-08',
+      facilityName: 'Demo Hospital',
+      summary: 'Screening results entered by authorized staff.',
+      abnormal: false,
+      verifiedBy: 'Test Staff',
+      verifiedAt: '2026-12-08T10:00:00Z',
+      certificateId: 'EB-CERT-123456',
+    });
+
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.length).toBeGreaterThan(1000);
+  });
+
   test('Validators accept COMPLAINT category and new schemas', () => {
     const V = require('../Validators/dashboards');
     expect(V.ticketBody.validate({ category: 'COMPLAINT', subject: 'Delay issue', description: 'More than 10 characters here' }).error).toBeUndefined();

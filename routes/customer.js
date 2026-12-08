@@ -482,6 +482,16 @@ router.get('/donations', auth, async (req, res) => {
     const limit = Math.min(parseInt(req.query.limit) || 50, 100);
     const offset = parseInt(req.query.offset) || 0;
     const status = req.query.status;
+    const columnResult = await pool.query(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = 'donation_records'`
+    );
+    const columns = new Set(columnResult.rows.map((row) => row.column_name));
+    const unitsColumn = columns.has('units') ? 'units' : 'units_donated';
+    const dateColumn = columns.has('donation_date') ? 'donation_date' : 'collection_date';
+    const hospitalJoin = columns.has('hospital_org_id')
+      ? 'LEFT JOIN hospitals h ON h.id = dr.hospital_org_id'
+      : '';
     
     let whereClause = 'WHERE dr.donor_user_id = $1';
     const params = [req.user.id];
@@ -499,19 +509,25 @@ router.get('/donations', auth, async (req, res) => {
     params.push(offset);
     
     const r = await pool.query(
-      `SELECT 
-         dr.donation_id, dr.request_id, dr.hospital_org_id, dr.blood_group, dr.component, dr.units, 
-         dr.donation_date, dr.status, dr.result_summary, dr.result_abnormal, dr.report_base64,
-         dr.verified_by, dr.verified_at, dr.notes,
-         h.name as hospital_name, h.type as hospital_type,
-          c.certificate_id, c.verification_code, c.issued_at as certificate_issued_at, c.revoked as certificate_revoked
+      `SELECT
+         dr.donation_id, dr.request_id,
+         ${columns.has('hospital_org_id') ? 'dr.hospital_org_id' : 'NULL'} AS hospital_org_id,
+         dr.blood_group, dr.component, COALESCE(dr.${unitsColumn}, 1) AS units,
+         dr.${dateColumn} AS donation_date, dr.status, dr.result_summary,
+         dr.result_abnormal, dr.report_base64, dr.verified_by, dr.verified_at,
+         ${columns.has('notes') ? 'dr.notes' : 'NULL'} AS notes,
+         ${columns.has('hospital_org_id') ? 'h.name' : 'NULL'} AS hospital_name,
+         ${columns.has('hospital_org_id') ? 'h.type' : 'NULL'} AS hospital_type,
+         c.certificate_id, c.verification_code,
+         c.issued_at AS certificate_issued_at, c.revoked AS certificate_revoked
        FROM donation_records dr
-       LEFT JOIN hospitals h ON h.id = dr.hospital_org_id
+       ${hospitalJoin}
        LEFT JOIN certificates c
-         ON c.donation_record_id = dr.donation_id
-         OR (c.donation_record_id IS NULL AND c.donation_id = dr.donation_id)
+         ON (c.donation_record_id = dr.donation_id
+             OR (c.donation_record_id IS NULL AND c.donation_id = dr.donation_id))
+        AND c.donor_id = dr.donor_user_id
        ${whereClause}
-       ORDER BY dr.donation_date DESC
+       ORDER BY dr.${dateColumn} DESC
        LIMIT $${paramCount - 1} OFFSET $${paramCount}`,
       params
     );
@@ -1055,9 +1071,15 @@ router.post('/donations/:id/result', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 
     const code = await require('./business').issueDonorCode(d.rows[0].donor_user_id);
     const link = `${process.env.BACKEND_PUBLIC_URL || 'https://backend-9x7p.onrender.com'}/api/certificates/${certificateId}/download`;
     await email.enqueue({ to: u.rows[0].email, template: 'donation_result', essential: true, dedupeKey: 'result:' + id, data: { link } });
-    await pool.query(`INSERT INTO notifications (user_id,type,title,body) VALUES ($1,'DONATION','Donation report ready',$2)`, [d.rows[0].donor_user_id, abnormal ? 'Please contact medical staff about your results.' : 'Your report is ready.']).catch(() => {});
+    await pool.query(
+      `INSERT INTO notifications (user_id,type,title,body) VALUES ($1,'DONATION','Donation report ready',$2)`,
+      [d.rows[0].donor_user_id, abnormal ? 'Please contact medical staff about your results.' : 'Your report is ready.']
+    ).catch((notificationError) => {
+      console.error('donation report notification error:', notificationError.message);
+    });
     res.json({ status: 'success', code: 200, data: { donationId: id, abnormal, promoCode: code ? code.code : null, certificateId, hasReport: true }, message: 'Lab report saved and donation certificate issued' + (abnormal ? '. Contact medical staff.' : '') });
   } catch (e) { console.error('result error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
 });
 
 module.exports = router;
+module.exports.buildDonationLabReportPdf = buildDonationLabReportPdf;
