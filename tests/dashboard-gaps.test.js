@@ -173,8 +173,9 @@ describe('Dashboard routers mount all required routes', () => {
     expect(routes).toContain('PATCH /profile');
   });
 
-  test('customer router exposes notification read-all and delete', () => {
+  test('customer router exposes reports and notification read-all/delete', () => {
     const routes = listRoutes(require('../routes/customer'));
+    expect(routes).toContain('GET /donations/:id/report');
     expect(routes).toContain('PUT /notifications/read-all');
     expect(routes).toContain('DELETE /notifications/:id');
   });

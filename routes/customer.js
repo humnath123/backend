@@ -28,6 +28,119 @@ const addDays = (date, days) => {
   return d;
 };
 
+async function buildDonationLabReportPdf({
+  donationId,
+  donorName,
+  bloodGroup,
+  component,
+  units,
+  donationDate,
+  facilityName,
+  summary,
+  abnormal,
+  verifiedBy,
+  verifiedAt,
+  certificateId,
+}) {
+  const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
+  const document = await PDFDocument.create();
+  const page = document.addPage([612, 792]);
+  const regular = await document.embedFont(StandardFonts.Helvetica);
+  const bold = await document.embedFont(StandardFonts.HelveticaBold);
+  const ink = rgb(0.08, 0.13, 0.22);
+  const muted = rgb(0.36, 0.42, 0.51);
+  const red = rgb(0.72, 0.03, 0.09);
+  const pale = rgb(0.97, 0.97, 0.98);
+  const alert = abnormal ? rgb(1, 0.94, 0.92) : rgb(0.91, 0.97, 0.93);
+  const dateLabel = (value) => value
+    ? new Date(value).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+    : 'Not recorded';
+  const drawWrapped = (text, x, y, maxWidth, size, font, lineHeight) => {
+    const words = String(text || '').split(/\s+/);
+    let line = '';
+    let cursor = y;
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (line && font.widthOfTextAtSize(candidate, size) > maxWidth) {
+        page.drawText(line, { x, y: cursor, size, font, color: ink });
+        cursor -= lineHeight;
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    if (line) page.drawText(line, { x, y: cursor, size, font, color: ink });
+    return cursor - lineHeight;
+  };
+
+  page.drawRectangle({ x: 0, y: 0, width: 612, height: 792, color: rgb(1, 1, 1) });
+  page.drawRectangle({ x: 0, y: 724, width: 612, height: 68, color: red });
+  page.drawText('eBlood', { x: 42, y: 755, size: 22, font: bold, color: rgb(1, 1, 1) });
+  page.drawText('DONATION LABORATORY REPORT', {
+    x: 42, y: 738, size: 10, font: bold, color: rgb(1, 0.88, 0.72),
+  });
+  page.drawText(`Report #${donationId}`, { x: 450, y: 755, size: 11, font: bold, color: rgb(1, 1, 1) });
+  page.drawText(`Generated ${dateLabel(verifiedAt)}`, { x: 420, y: 738, size: 8, font: regular, color: rgb(1, 1, 1) });
+
+  page.drawText('Donor and collection details', { x: 42, y: 690, size: 14, font: bold, color: ink });
+  page.drawRectangle({ x: 36, y: 574, width: 540, height: 96, color: pale });
+  const details = [
+    ['DONOR', donorName || 'Donor'],
+    ['BLOOD GROUP', bloodGroup || 'Not recorded'],
+    ['COMPONENT', component || 'Whole Blood'],
+    ['UNITS', String(units || 1)],
+    ['COLLECTION DATE', dateLabel(donationDate)],
+    ['FACILITY', facilityName || 'eBlood Partner Facility'],
+  ];
+  details.forEach(([label, value], index) => {
+    const column = index % 2;
+    const row = Math.floor(index / 2);
+    const x = 52 + column * 260;
+    const y = 646 - row * 32;
+    page.drawText(label, { x, y, size: 7.5, font: bold, color: muted });
+    page.drawText(String(value).slice(0, 48), { x, y: y - 13, size: 10, font: regular, color: ink });
+  });
+
+  page.drawText('Laboratory result', { x: 42, y: 544, size: 14, font: bold, color: ink });
+  page.drawRectangle({ x: 36, y: 488, width: 540, height: 40, color: alert });
+  page.drawText(abnormal ? 'REVIEW REQUIRED' : 'RESULT RECORDED', {
+    x: 52, y: 503, size: 10, font: bold, color: abnormal ? red : rgb(0.08, 0.42, 0.23),
+  });
+  page.drawText(abnormal ? 'Contact the issuing facility for follow-up.' : 'Staff reported no abnormal flag.', {
+    x: 200, y: 503, size: 9, font: regular, color: ink,
+  });
+  page.drawText('Staff summary', { x: 42, y: 466, size: 9, font: bold, color: muted });
+  const summaryBottom = drawWrapped(summary || 'No summary provided.', 42, 445, 520, 11, regular, 17);
+
+  const metadataY = Math.min(summaryBottom - 20, 365);
+  page.drawLine({
+    start: { x: 42, y: metadataY + 16 },
+    end: { x: 570, y: metadataY + 16 },
+    thickness: 1,
+    color: pale,
+  });
+  page.drawText(`Verified by: ${verifiedBy || 'Authorized facility staff'}`, {
+    x: 42, y: metadataY, size: 9, font: regular, color: muted,
+  });
+  page.drawText(`Verified: ${dateLabel(verifiedAt)}`, {
+    x: 42, y: metadataY - 16, size: 9, font: regular, color: muted,
+  });
+  page.drawText(`Certificate: ${certificateId || 'Issuance pending'}`, {
+    x: 42, y: metadataY - 32, size: 9, font: bold, color: ink,
+  });
+
+  page.drawRectangle({ x: 36, y: 72, width: 540, height: 74, color: pale });
+  page.drawText('IMPORTANT', { x: 52, y: 124, size: 8, font: bold, color: red });
+  drawWrapped(
+    'This report records information entered by authorized facility staff. It is not an independent diagnosis or a substitute for clinical advice. Contact the issuing facility if you have questions about these results.',
+    52, 107, 505, 8.5, regular, 12,
+  );
+  page.drawText('eBlood • Verified donation record', {
+    x: 42, y: 42, size: 8, font: regular, color: muted,
+  });
+  return Buffer.from(await document.save());
+}
+
 // Helper: completed (verified) donation count for a user
 async function donationStats(userId) {
   const r = await pool.query(
@@ -391,10 +504,12 @@ router.get('/donations', auth, async (req, res) => {
          dr.donation_date, dr.status, dr.result_summary, dr.result_abnormal, dr.report_base64,
          dr.verified_by, dr.verified_at, dr.notes,
          h.name as hospital_name, h.type as hospital_type,
-          c.certificate_id, c.verification_code, c.issued_date as certificate_issued_at, c.revoked as certificate_revoked
+          c.certificate_id, c.verification_code, c.issued_at as certificate_issued_at, c.revoked as certificate_revoked
        FROM donation_records dr
        LEFT JOIN hospitals h ON h.id = dr.hospital_org_id
-       LEFT JOIN certificates c ON c.donation_id = dr.donation_id
+       LEFT JOIN certificates c
+         ON c.donation_record_id = dr.donation_id
+         OR (c.donation_record_id IS NULL AND c.donation_id = dr.donation_id)
        ${whereClause}
        ORDER BY dr.donation_date DESC
        LIMIT $${paramCount - 1} OFFSET $${paramCount}`,
@@ -421,6 +536,7 @@ router.get('/donations', auth, async (req, res) => {
       resultSummary: d.result_summary,
       resultAbnormal: !!d.result_abnormal,
       hasReport: !!d.report_base64,
+      reportPath: d.report_base64 ? `/donations/${d.donation_id}/report` : null,
       verifiedBy: d.verified_by,
       verifiedAt: iso(d.verified_at),
       notes: d.notes,
@@ -454,6 +570,38 @@ router.get('/donations', auth, async (req, res) => {
     });
   } catch (e) {
     console.error('donations list error:', e.message);
+    res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
+  }
+});
+
+router.get('/donations/:id/report', auth, async (req, res) => {
+  try {
+    const donationId = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(donationId)) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Invalid donation id' });
+    }
+    const result = await pool.query(
+      'SELECT donor_user_id, report_base64 FROM donation_records WHERE donation_id = $1',
+      [donationId]
+    );
+    if (!result.rows.length) {
+      return res.status(404).json({ status: 'error', code: 404, message: 'Donation not found' });
+    }
+    const isStaff = ['HOSPITAL', 'BLOOD_BANK', 'ADMIN'].includes(req.user.role);
+    if (result.rows[0].donor_user_id !== req.user.id && !isStaff) {
+      return res.status(403).json({ status: 'error', code: 403, message: 'Forbidden' });
+    }
+    if (!result.rows[0].report_base64) {
+      return res.status(404).json({ status: 'error', code: 404, message: 'Lab report is not available yet' });
+    }
+    res.json({
+      status: 'success',
+      code: 200,
+      data: { reportBase64: result.rows[0].report_base64 },
+      message: 'Lab report retrieved',
+    });
+  } catch (e) {
+    console.error('donation report error:', e.message);
     res.status(500).json({ status: 'error', code: 500, message: 'Server error' });
   }
 });
@@ -836,19 +984,79 @@ router.post('/donations/:id/result', auth, checkRole(['HOSPITAL', 'BLOOD_BANK', 
     const id = parseInt(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ status: 'error', code: 400, message: 'Invalid id' });
     const { summary, abnormal } = req.body || {};
-    const d = await pool.query('SELECT donation_id, donor_user_id, donation_date FROM donation_records WHERE donation_id=$1', [id]);
+    const cleanSummary = typeof summary === 'string' ? summary.trim() : '';
+    if (!cleanSummary || cleanSummary.length > 500) {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Enter a result summary (maximum 500 characters).' });
+    }
+    if (typeof abnormal !== 'boolean') {
+      return res.status(400).json({ status: 'error', code: 400, message: 'Abnormal flag must be true or false.' });
+    }
+    const d = await pool.query(
+      'SELECT donation_id, donor_user_id FROM donation_records WHERE donation_id = $1',
+      [id]
+    );
     if (!d.rows.length) return res.status(404).json({ status: 'error', code: 404, message: 'Not found' });
-    const pdf = Buffer.from(`%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length 60>>stream\nBT /F1 12 Tf 20 100 Td (eBlood Donation Report) Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF`).toString('base64');
-    await pool.query(`UPDATE donation_records SET status='COMPLETED', result_summary=$1, result_abnormal=$2, report_base64=$3, verified_by=$4, verified_at=CURRENT_TIMESTAMP WHERE donation_id=$5`,
-      [summary || null, abnormal ? 1 : 0, pdf, req.user.id, id]);
+    await pool.query(
+      `UPDATE donation_records
+       SET status = 'COMPLETED', result_summary = $1, result_abnormal = $2,
+           verified_by = $3, verified_at = CURRENT_TIMESTAMP
+       WHERE donation_id = $4`,
+      [cleanSummary, abnormal ? 1 : 0, req.user.id, id]
+    );
+    const certificateId = await require('./certificates')
+      .issueDonationRecordCertificate(id, d.rows[0].donor_user_id);
+    if (!certificateId) throw new Error('Donation certificate could not be issued.');
+
+    const detailColumns = await pool.query(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = 'donation_records'`
+    );
+    const columns = new Set(detailColumns.rows.map((row) => row.column_name));
+    const unitsColumn = columns.has('units') ? 'units' : 'units_donated';
+    const dateColumn = columns.has('donation_date') ? 'donation_date' : 'collection_date';
+    const hospitalJoin = columns.has('hospital_org_id')
+      ? 'LEFT JOIN hospitals h ON h.id = dr.hospital_org_id'
+      : '';
+    const detailResult = await pool.query(
+      `SELECT dr.donation_id, dr.blood_group, dr.component,
+              COALESCE(dr.${unitsColumn}, 1) AS units,
+              COALESCE(dr.${dateColumn}, CURRENT_DATE) AS donation_date,
+              u.full_name AS donor_name, verifier.full_name AS verified_by,
+              ${columns.has('hospital_org_id') ? 'h.name' : 'NULL'} AS hospital_name,
+              dr.verified_at
+       FROM donation_records dr
+       JOIN users u ON u.user_id = dr.donor_user_id
+       LEFT JOIN users verifier ON verifier.user_id = dr.verified_by
+       ${hospitalJoin}
+       WHERE dr.donation_id = $1`,
+      [id]
+    );
+    const detail = detailResult.rows[0];
+    const pdf = await buildDonationLabReportPdf({
+      donationId: id,
+      donorName: detail.donor_name,
+      bloodGroup: detail.blood_group,
+      component: detail.component,
+      units: detail.units,
+      donationDate: detail.donation_date,
+      facilityName: detail.hospital_name,
+      summary: cleanSummary,
+      abnormal,
+      verifiedBy: detail.verified_by,
+      verifiedAt: detail.verified_at,
+      certificateId,
+    });
+    await pool.query(
+      'UPDATE donation_records SET report_base64 = $1 WHERE donation_id = $2',
+      [pdf.toString('base64'), id]
+    );
     const u = await pool.query('SELECT email, full_name FROM users WHERE user_id=$1', [d.rows[0].donor_user_id]);
     const email = require('../services/email');
     const code = await require('./business').issueDonorCode(d.rows[0].donor_user_id);
-    const cert = await require('./certificates').issueCertificate(id, d.rows[0].donor_user_id).catch(() => null);
-    const link = cert ? `${process.env.BACKEND_PUBLIC_URL || 'https://backend-9x7p.onrender.com'}/api/certificates/${cert}/download` : `${process.env.APP_BASE_URL}/`;
+    const link = `${process.env.BACKEND_PUBLIC_URL || 'https://backend-9x7p.onrender.com'}/api/certificates/${certificateId}/download`;
     await email.enqueue({ to: u.rows[0].email, template: 'donation_result', essential: true, dedupeKey: 'result:' + id, data: { link } });
     await pool.query(`INSERT INTO notifications (user_id,type,title,body) VALUES ($1,'DONATION','Donation report ready',$2)`, [d.rows[0].donor_user_id, abnormal ? 'Please contact medical staff about your results.' : 'Your report is ready.']).catch(() => {});
-    res.json({ status: 'success', code: 200, data: { donationId: id, abnormal: !!abnormal, promoCode: code ? code.code : null, certificateId: cert }, message: 'Result saved' + (abnormal ? '. Contact medical staff.' : '') });
+    res.json({ status: 'success', code: 200, data: { donationId: id, abnormal, promoCode: code ? code.code : null, certificateId, hasReport: true }, message: 'Lab report saved and donation certificate issued' + (abnormal ? '. Contact medical staff.' : '') });
   } catch (e) { console.error('result error:', e.message); res.status(500).json({ status: 'error', code: 500, message: 'Server error' }); }
 });
 

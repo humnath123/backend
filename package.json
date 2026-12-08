@@ -4,7 +4,7 @@
   "description": "e-Blood blood donation and management system backend",
   "main": "index.js",
   "scripts": {
-    "start": "node migrate.js 20261208004_production_dashboard_schema_compat.sql && node src/index.js",
+    "start": "node migrate.js 20261208004_production_dashboard_schema_compat.sql && node migrate.js 20261208005_certify_donation_records.sql && node src/index.js",
     "dev": "nodemon src/index.js",
     "test": "jest",
     "test:ai": "node scripts/test-ai-chat.js",

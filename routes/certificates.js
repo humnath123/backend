@@ -55,13 +55,13 @@ async function issueCertificate(donationId, donorId) {
   const r = await pool.query(
     `INSERT INTO certificates (
       certificate_id, donation_id, donor_id, donor_name, blood_group, donation_date,
-      organization_id, component, units, verification_code, is_active, qr, signatures,
+      component, units, verification_code, is_active, qr_code_data, signatures,
       total_donations_at_issue, hospital_name, blood_bank_name
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11,$12,$13,$14,$15)
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,$10,$11,$12,$13,$14)
     RETURNING certificate_id`,
     [
       num, donationId, donorId, u.rows[0].full_name, donation.blood_group, donation.donation_date,
-      donation.hospital_org_id, donation.component, donation.units,
+      donation.component, donation.units,
       verificationCode, verificationCode, SIGNERS,
       totalDonations, donation.hospital_name, donation.blood_bank_name
     ]
@@ -94,12 +94,114 @@ async function issueCertificate(donationId, donorId) {
   return r.rows[0].certificate_id;
 }
 
+async function issueDonationRecordCertificate(donationId, donorId) {
+  const existing = await pool.query(
+    `SELECT certificate_id
+     FROM certificates
+     WHERE donation_record_id = $1 AND donor_id = $2 AND revoked = 0`,
+    [donationId, donorId]
+  );
+  if (existing.rows.length) return existing.rows[0].certificate_id;
+
+  const columnRows = await pool.query(
+    `SELECT column_name FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = 'donation_records'`
+  );
+  const columns = new Set(columnRows.rows.map((row) => row.column_name));
+  const unitsColumn = columns.has('units') ? 'units' : 'units_donated';
+  const dateColumn = columns.has('donation_date') ? 'donation_date' : 'collection_date';
+  const hospitalJoin = columns.has('hospital_org_id')
+    ? 'LEFT JOIN hospitals h ON h.id = dr.hospital_org_id'
+    : '';
+  const bankJoin = columns.has('blood_bank_org_id')
+    ? 'LEFT JOIN blood_banks bb ON bb.org_id = dr.blood_bank_org_id'
+    : '';
+  const d = await pool.query(
+    `SELECT dr.donation_id, dr.donor_user_id, dr.blood_group, dr.component,
+            COALESCE(dr.${unitsColumn}, 1) AS units,
+            COALESCE(dr.${dateColumn}, CURRENT_DATE) AS donation_date,
+            ${columns.has('hospital_org_id') ? 'h.name' : 'NULL'} AS hospital_name,
+            ${columns.has('blood_bank_org_id') ? 'bb.name' : 'NULL'} AS blood_bank_name
+     FROM donation_records dr
+     ${hospitalJoin}
+     ${bankJoin}
+     WHERE dr.donation_id = $1 AND dr.donor_user_id = $2
+       AND dr.status = 'COMPLETED' AND dr.verified_at IS NOT NULL
+     LIMIT 1`,
+    [donationId, donorId]
+  );
+  if (!d.rows.length) return null;
+
+  const donation = d.rows[0];
+  const u = await pool.query(
+    'SELECT full_name, email FROM users WHERE user_id = $1',
+    [donorId]
+  );
+  if (!u.rows.length) return null;
+
+  const totalDonations = await getTotalVerifiedDonations(donorId);
+  const certificateId = `EB-CERT-${crypto.randomInt(100000, 1000000)}`;
+  const verificationCode = `QR-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+  const inserted = await pool.query(
+    `INSERT INTO certificates (
+      certificate_id, donation_id, donation_record_id, donor_id, donor_name,
+      blood_group, donation_date, component, units, verification_code, qr_code_data,
+      signatures, total_donations_at_issue, hospital_name, blood_bank_name
+    ) VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13)
+    ON CONFLICT DO NOTHING
+    RETURNING certificate_id`,
+    [
+      certificateId, donationId, donorId, u.rows[0].full_name,
+      donation.blood_group, donation.donation_date, donation.component,
+      donation.units, verificationCode, SIGNERS, totalDonations,
+      donation.hospital_name, donation.blood_bank_name,
+    ]
+  );
+  const issuedId = inserted.rows[0]?.certificate_id ??
+    (await pool.query(
+      'SELECT certificate_id FROM certificates WHERE donation_record_id = $1 AND donor_id = $2 AND revoked = 0',
+      [donationId, donorId]
+    )).rows[0]?.certificate_id;
+  if (!issuedId) throw new Error('Could not issue donation certificate.');
+
+  if (inserted.rows.length) {
+    const formatDate = (value) => value
+      ? new Date(value).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+      : '';
+    const verifyUrl = verifyLink(verificationCode);
+    await email.enqueue({
+      to: u.rows[0].email,
+      template: 'certificate',
+      essential: true,
+      dedupeKey: `cert:${issuedId}`,
+      data: {
+        certificateId: issuedId,
+        link: certLink(issuedId),
+        verifyLink: verifyUrl,
+        name: u.rows[0].full_name,
+        bloodGroup: donation.blood_group,
+        units: donation.units,
+        component: donation.component,
+        donationDate: formatDate(donation.donation_date),
+        verificationCode,
+        hospitalName: donation.hospital_name || donation.blood_bank_name || 'eBlood Partner Hospital',
+        totalDonations,
+      },
+    });
+    await pool.query(
+      'UPDATE certificates SET emailed = 1 WHERE certificate_id = $1',
+      [issuedId]
+    );
+  }
+  return issuedId;
+}
+
 router.get('/user/:userId', auth, async (req, res) => {
   try {
     const uid = parseInt(req.params.userId);
     if (req.user.id !== uid && req.user.roleId !== 1) return res.status(403).json({ status: 'error', code: 403, message: 'Forbidden' });
     const r = await pool.query(
-      `SELECT certificate_id, donor_name, blood_group, donation_date, issued_date, revoked,
+      `SELECT certificate_id, donor_name, blood_group, donation_date, issued_at AS issued_date, revoked,
               hospital_name, blood_bank_name, total_donations_at_issue
        FROM certificates WHERE donor_id=$1 ORDER BY issued_date DESC`,
       [uid]
@@ -469,7 +571,7 @@ router.get('/verify/:code', async (req, res) => {
     const { code } = req.params;
     const r = await pool.query(
       `SELECT c.certificate_id, c.donor_name, c.blood_group, c.donation_date, c.component, c.units,
-              c.verification_code, c.issued_date, c.revoked,
+              c.verification_code, c.issued_at AS issued_date, c.revoked,
               c.hospital_name, c.blood_bank_name, c.total_donations_at_issue,
               u.full_name as donor_full_name
        FROM certificates c
@@ -527,4 +629,5 @@ router.get('/verify/:code', async (req, res) => {
 router._issueCertificate = issueCertificate;
 module.exports = router;
 module.exports.issueCertificate = issueCertificate;
+module.exports.issueDonationRecordCertificate = issueDonationRecordCertificate;
 module.exports.buildCertPdf = buildCertPdf;
