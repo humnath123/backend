@@ -62,6 +62,7 @@ node migrate.js 20261204003_bloodbank_units.sql
 node migrate.js 20261204004_ngo_org_platform.sql
 node migrate.js 20261208001_hospital_par_targets.sql
 node migrate.js 20261208002_cold_chain_notes.sql
+node migrate.js 20261208003_user_photo_url_text.sql
 ```
 
 ### Legacy note on inventory
