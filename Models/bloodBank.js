@@ -415,8 +415,8 @@ async function logTemperature(bloodBankId, userId, data) {
   const within = isWithinRange(data.component || 'WHOLE_BLOOD', data.temperatureC);
   const r = await query(
     `INSERT INTO storage_temperature_logs
-       (blood_bank_id, storage_unit_label, component, temperature_c, humidity, within_range, recorded_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+       (blood_bank_id, storage_unit_label, component, temperature_c, humidity, within_range, recorded_by, notes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
     [
       bloodBankId,
@@ -426,6 +426,7 @@ async function logTemperature(bloodBankId, userId, data) {
       data.humidity || null,
       within,
       userId,
+      data.notes || null,
     ]
   );
 

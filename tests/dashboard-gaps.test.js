@@ -211,6 +211,20 @@ describe('Schema/type bug fixes', () => {
     expect(queries[0].sql).toContain('u.is_active = 1');
     expect(queries[0].sql).not.toContain('u.is_active = TRUE');
   });
+
+  test('Hospital par updates persist both minimum and target levels', async () => {
+    const HospitalOps = require('../Models/hospitalOps');
+    await HospitalOps.setPar(3, {
+      bloodGroup: 'O+',
+      component: 'WHOLE_BLOOD',
+      minUnits: 5,
+      targetUnits: 20,
+    });
+
+    const insert = queries.find((entry) => /INSERT INTO hospital_inventory_par/.test(entry.sql));
+    expect(insert.sql).toContain('target_units');
+    expect(insert.params).toEqual([3, 'O+', 'WHOLE_BLOOD', 5, 20]);
+  });
 });
 
 describe('Validators and Preferences handler', () => {
@@ -221,6 +235,18 @@ describe('Validators and Preferences handler', () => {
     expect(V.bbIssueBody.validate({ unitId: 10, dispatchMethod: 'AMBULANCE' }).error).toBeUndefined();
     expect(V.ngoFinanceBody.validate({ entryType: 'INCOME', category: 'Grant', amount: 5000 }).error).toBeUndefined();
     expect(V.donorScreeningBody.validate({ healthScreeningStatus: 'CLEARED' }).error).toBeUndefined();
+    expect(V.hospitalAppointmentStatus.validate({ action: 'CONFIRM' }).error).toBeUndefined();
+    expect(V.parBody.validate({ bloodGroup: 'O+', minUnits: 5, targetUnits: 20 }).error).toBeUndefined();
+    expect(V.temperatureBody.validate({
+      storageUnitLabel: 'Fridge A',
+      temperatureC: 4,
+      notes: 'Routine check',
+    }).error).toBeUndefined();
+    expect(V.partnerBody.validate({
+      partnerType: 'HOSPITAL',
+      partnerId: 1,
+      note: 'Local Hospital',
+    }).error).toBeUndefined();
   });
 
   test('GET /preferences and PUT /preferences handlers return expected response shape', async () => {

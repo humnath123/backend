@@ -172,6 +172,7 @@ const parBody = Joi.object({
   bloodGroup: bloodGroup.required(),
   component: component.default('WHOLE_BLOOD'),
   minUnits: Joi.number().integer().min(0).max(1000).required(),
+  targetUnits: Joi.number().integer().min(0).max(1000).default(0),
 });
 
 // -------------------------------------------------------- blood bank --------
@@ -217,6 +218,7 @@ const temperatureBody = Joi.object({
   component: component.default('WHOLE_BLOOD'),
   temperatureC: Joi.number().min(-60).max(60).required(),
   humidity: Joi.number().min(0).max(100),
+  notes: Joi.string().trim().max(500).allow('', null),
 });
 
 const reservationBody = Joi.object({

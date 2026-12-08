@@ -546,28 +546,31 @@ async function intakeStock(hospitalId, { bloodGroup, component, units, expiryDat
 
 async function listPar(hospitalId) {
   const r = await query(
-    `SELECT p.id, p.blood_group, p.component, p.min_units,
+    `SELECT p.id, p.blood_group, p.component, p.min_units, p.target_units,
             COALESCE(MAX(i.available_quantity), 0)::int AS current_units
      FROM hospital_inventory_par p
      LEFT JOIN hospital_inventory i
        ON i.hospital_id = p.hospital_id AND i.blood_group = p.blood_group
       AND i.component = p.component AND i.status = 'AVAILABLE'
      WHERE p.hospital_id = $1
-     GROUP BY p.id, p.blood_group, p.component, p.min_units
+     GROUP BY p.id, p.blood_group, p.component, p.min_units, p.target_units
      ORDER BY p.blood_group, p.component`,
     [hospitalId]
   );
   return r.rows;
 }
 
-async function setPar(hospitalId, { bloodGroup, component, minUnits }) {
+async function setPar(hospitalId, { bloodGroup, component, minUnits, targetUnits = 0 }) {
   const r = await query(
-    `INSERT INTO hospital_inventory_par (hospital_id, blood_group, component, min_units)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO hospital_inventory_par
+       (hospital_id, blood_group, component, min_units, target_units)
+     VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (hospital_id, blood_group, component)
-     DO UPDATE SET min_units = EXCLUDED.min_units, updated_at = CURRENT_TIMESTAMP
-     RETURNING id, blood_group, component, min_units`,
-    [hospitalId, bloodGroup, component, minUnits]
+     DO UPDATE SET min_units = EXCLUDED.min_units,
+                   target_units = EXCLUDED.target_units,
+                   updated_at = CURRENT_TIMESTAMP
+     RETURNING id, blood_group, component, min_units, target_units`,
+    [hospitalId, bloodGroup, component, minUnits, targetUnits]
   );
   return r.rows[0];
 }
