@@ -164,16 +164,17 @@ router.get(
       const params = [latitude || 27.7172, longitude || 85.3240]; // default Kathmandu
       let paramIndex = 3;
 
+      const outerConditions = [];
       if (group) {
-        sql += ` AND u.blood_group = $${paramIndex}`;
+        outerConditions.push(`blood_group = $${paramIndex}`);
         params.push(group);
         paramIndex++;
       }
-
-      sql += ` WHERE distance_km <= $${paramIndex}`;
+      outerConditions.push(`distance_km <= $${paramIndex}`);
       params.push(maxKm);
       paramIndex++;
 
+      sql += ` WHERE ${outerConditions.join(' AND ')}`;
       sql += ` ORDER BY distance_km ASC LIMIT 50`;
 
       const r = await pool.query(sql, params);

@@ -381,14 +381,14 @@ router.get('/request-fulfillment', async (req, res) => {
     // By urgency
     const byUrgency = await pool.query(
       `SELECT 
-        urgency,
+        priority as urgency,
         COUNT(*)::int as total,
         COUNT(*) FILTER (WHERE status = 'FULFILLED')::int as fulfilled,
         ROUND(100.0 * COUNT(*) FILTER (WHERE status = 'FULFILLED') / COUNT(*), 1) as rate
        FROM blood_requests
        WHERE created_at >= $1 AND created_at <= $2
-       GROUP BY urgency
-       ORDER BY CASE urgency WHEN 'EMERGENCY' THEN 1 WHEN 'URGENT' THEN 2 ELSE 3 END`,
+       GROUP BY priority
+       ORDER BY CASE priority WHEN 'EMERGENCY' THEN 1 WHEN 'URGENT' THEN 2 ELSE 3 END`,
       [fromDate, toDate]
     );
 
@@ -469,7 +469,7 @@ router.get('/export/csv', [
 
       case 'requests':
         query = `SELECT br.request_id, br.patient_name, br.blood_group, br.component, br.units_requested,
-          br.urgency, br.status, br.hospital_id, h.name as hospital_name,
+          br.priority as urgency, br.status, br.hospital_id, h.name as hospital_name,
           br.created_at, br.updated_at, br.fulfilled_at
          FROM blood_requests br
          LEFT JOIN hospitals h ON h.id = br.hospital_id
@@ -630,7 +630,7 @@ router.get('/export/pdf', [
       case 'requests':
         drawSubHeader('Blood Requests Summary');
         const r = await pool.query(
-          `SELECT br.request_id, br.patient_name, br.blood_group, br.component, br.units_requested, br.urgency, br.status, br.created_at
+          `SELECT br.request_id, br.patient_name, br.blood_group, br.component, br.units_requested, br.priority as urgency, br.status, br.created_at
            FROM blood_requests br
            WHERE br.created_at BETWEEN $1 AND $2
            ORDER BY br.created_at DESC LIMIT 100`, [fromDate, toDate]);
