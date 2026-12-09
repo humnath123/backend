@@ -33,11 +33,11 @@ router.get('/overview', async (req, res) => {
 
     // Donation trend (daily)
     const donationTrend = await pool.query(
-      `SELECT DATE(donation_date) as date, COUNT(*)::int as count, SUM(units_donated)::float as units
-       FROM donations
-       WHERE donation_date >= $1 AND donation_date <= $2 AND status = 'COMPLETED'
-       GROUP BY DATE(donation_date)
-       ORDER BY date ASC`,
+`SELECT DATE(collection_date) as date, COUNT(*)::int as count, SUM(units_donated)::float as units
+        FROM donations
+        WHERE collection_date >= $1 AND collection_date <= $2 AND status = 'COMPLETED'
+        GROUP BY DATE(collection_date)
+        ORDER BY date ASC`,
       [fromDate, toDate]
     );
 
@@ -53,34 +53,34 @@ router.get('/overview', async (req, res) => {
 
     // Blood group distribution (donations)
     const bloodGroupDist = await pool.query(
-      `SELECT blood_group, COUNT(*)::int as count, SUM(units_donated)::float as units
-       FROM donations
-       WHERE donation_date >= $1 AND donation_date <= $2 AND status = 'COMPLETED'
-       GROUP BY blood_group
-       ORDER BY count DESC`,
+`SELECT blood_group, COUNT(*)::int as count, SUM(units_donated)::float as units
+        FROM donations
+        WHERE collection_date >= $1 AND collection_date <= $2 AND status = 'COMPLETED'
+        GROUP BY blood_group
+        ORDER BY count DESC`,
       [fromDate, toDate]
     );
 
     // Component distribution
     const componentDist = await pool.query(
-      `SELECT component, COUNT(*)::int as count, SUM(units_donated)::float as units
-       FROM donations
-       WHERE donation_date >= $1 AND donation_date <= $2 AND status = 'COMPLETED'
-       GROUP BY component
-       ORDER BY count DESC`,
+`SELECT component, COUNT(*)::int as count, SUM(units_donated)::float as units
+        FROM donations
+        WHERE collection_date >= $1 AND collection_date <= $2 AND status = 'COMPLETED'
+        GROUP BY component
+        ORDER BY count DESC`,
       [fromDate, toDate]
     );
 
     // Geographic distribution (by province)
     const geoDist = await pool.query(
-      `SELECT p.name as province, COUNT(DISTINCT d.donation_id)::int as donations, SUM(d.units_donated)::float as units
-       FROM donations d
-       JOIN users u ON u.user_id = d.donor_id
-       JOIN districts di ON di.id = u.district_id
-       JOIN provinces p ON p.id = di.province_id
-       WHERE d.donation_date >= $1 AND d.donation_date <= $2 AND d.status = 'COMPLETED'
-       GROUP BY p.name
-       ORDER BY donations DESC`,
+`SELECT p.name as province, COUNT(DISTINCT d.donation_id)::int as donations, SUM(d.units_donated)::float as units
+        FROM donations d
+        JOIN users u ON u.user_id = d.donor_user_id
+        JOIN districts di ON di.id = u.district_id
+        JOIN provinces p ON p.id = di.province_id
+        WHERE d.collection_date >= $1 AND d.collection_date <= $2 AND d.status = 'COMPLETED'
+        GROUP BY p.name
+        ORDER BY donations DESC`,
       [fromDate, toDate]
     );
 
@@ -89,10 +89,10 @@ router.get('/overview', async (req, res) => {
       `SELECT h.id, h.name, h.district,
         COUNT(DISTINCT d.donation_id)::int as donations,
         SUM(d.units_donated)::float as units,
-        COUNT(DISTINCT d.donor_id)::int as unique_donors
+        COUNT(DISTINCT d.donor_user_id)::int as unique_donors
        FROM donations d
        JOIN hospitals h ON h.id = d.hospital_id
-       WHERE d.donation_date >= $1 AND d.donation_date <= $2 AND d.status = 'COMPLETED'
+       WHERE d.collection_date >= $1 AND d.collection_date <= $2 AND d.status = 'COMPLETED'
        GROUP BY h.id, h.name, h.district
        ORDER BY donations DESC
        LIMIT 20`,
@@ -122,13 +122,13 @@ router.get('/overview', async (req, res) => {
     // Monthly summary for last 12 months
     const monthlySummary = await pool.query(
       `SELECT 
-        TO_CHAR(donation_date, 'YYYY-MM') as month,
+        TO_CHAR(collection_date, 'YYYY-MM') as month,
         COUNT(*)::int as donations,
         SUM(units_donated)::float as units,
-        COUNT(DISTINCT donor_id)::int as unique_donors
+        COUNT(DISTINCT donor_user_id)::int as unique_donors
        FROM donations
-       WHERE donation_date >= CURRENT_DATE - INTERVAL '12 months' AND status = 'COMPLETED'
-       GROUP BY TO_CHAR(donation_date, 'YYYY-MM')
+       WHERE collection_date >= CURRENT_DATE - INTERVAL '12 months' AND status = 'COMPLETED'
+       GROUP BY TO_CHAR(collection_date, 'YYYY-MM')
        ORDER BY month ASC`
     );
 
@@ -236,11 +236,11 @@ router.get('/donor-retention', async (req, res) => {
     // First-time vs repeat donors
     const donorTypes = await pool.query(
       `WITH donor_counts AS (
-        SELECT donor_id, COUNT(*) as donation_count
+        SELECT donor_user_id, COUNT(*) as donation_count
         FROM donations
         WHERE status = 'COMPLETED'
-          AND donation_date >= CURRENT_DATE - INTERVAL '${months} months'
-        GROUP BY donor_id
+          AND collection_date >= CURRENT_DATE - INTERVAL '${months} months'
+        GROUP BY donor_user_id
       )
       SELECT 
         CASE WHEN donation_count = 1 THEN 'First-time' ELSE 'Repeat' END as type,
@@ -252,14 +252,14 @@ router.get('/donor-retention', async (req, res) => {
     // Retention by blood group
     const retentionByBG = await pool.query(
       `WITH donor_dates AS (
-        SELECT donor_id, blood_group, 
-          MIN(donation_date) as first_donation,
-          MAX(donation_date) as last_donation,
+        SELECT donor_user_id, blood_group, 
+          MIN(collection_date) as first_donation,
+          MAX(collection_date) as last_donation,
           COUNT(*) as total_donations
         FROM donations
         WHERE status = 'COMPLETED'
-          AND donation_date >= CURRENT_DATE - INTERVAL '${months} months'
-        GROUP BY donor_id, blood_group
+          AND collection_date >= CURRENT_DATE - INTERVAL '${months} months'
+        GROUP BY donor_user_id, blood_group
       )
       SELECT 
         blood_group,
@@ -274,11 +274,11 @@ router.get('/donor-retention', async (req, res) => {
     // Donation frequency distribution
     const frequency = await pool.query(
       `WITH donor_counts AS (
-        SELECT donor_id, COUNT(*) as donations
+        SELECT donor_user_id, COUNT(*) as donations
         FROM donations
         WHERE status = 'COMPLETED'
-          AND donation_date >= CURRENT_DATE - INTERVAL '${months} months'
-        GROUP BY donor_id
+          AND collection_date >= CURRENT_DATE - INTERVAL '${months} months'
+        GROUP BY donor_user_id
       )
       SELECT 
         CASE 
@@ -454,14 +454,14 @@ router.get('/export/csv', [
 
     switch (type) {
       case 'donations':
-        query = `SELECT d.donation_id, d.donor_id, u.full_name as donor_name, u.email, u.blood_group,
+        query = `SELECT d.donation_id, d.donor_user_id as donor_id, u.full_name as donor_name, u.email, u.blood_group,
           d.hospital_id, h.name as hospital_name, d.blood_group, d.component, d.units_donated,
-          d.donation_date, d.status, d.created_at
+          d.collection_date as donation_date, d.status, d.created_at
          FROM donations d
-         JOIN users u ON u.user_id = d.donor_id
+         JOIN users u ON u.user_id = d.donor_user_id
          LEFT JOIN hospitals h ON h.id = d.hospital_id
-         WHERE d.donation_date >= $1 AND d.donation_date <= $2
-         ORDER BY d.donation_date DESC`;
+         WHERE d.collection_date >= $1 AND d.collection_date <= $2
+         ORDER BY d.collection_date DESC`;
         params = [fromDate, toDate];
         filename = `donations-${fromDate}-to-${toDate}.csv`;
         headers = ['Donation ID', 'Donor ID', 'Donor Name', 'Donor Email', 'Donor Blood Group', 'Hospital ID', 'Hospital Name', 'Blood Group', 'Component', 'Units', 'Donation Date', 'Status', 'Created At'];
