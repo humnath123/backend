@@ -55,7 +55,7 @@ async function issueCertificate(donationId, donorId) {
   const r = await pool.query(
     `INSERT INTO certificates (
       certificate_id, donation_id, donor_id, donor_name, blood_group, donation_date,
-      component, units, verification_code, is_active, qr_code_data, signatures,
+      component, units, verification_code, is_active, qr, signatures,
       total_donations_at_issue, hospital_name, blood_bank_name
     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,$10,$11,$12,$13,$14)
     RETURNING certificate_id`,
@@ -145,7 +145,7 @@ async function issueDonationRecordCertificate(donationId, donorId) {
   const inserted = await pool.query(
     `INSERT INTO certificates (
       certificate_id, donation_id, donation_record_id, donor_id, donor_name,
-      blood_group, donation_date, component, units, verification_code, qr_code_data,
+      blood_group, donation_date, component, units, verification_code, qr,
       signatures, total_donations_at_issue, hospital_name, blood_bank_name
     ) VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13)
     ON CONFLICT DO NOTHING
