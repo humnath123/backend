@@ -201,9 +201,9 @@ router.get('/user/:userId', auth, async (req, res) => {
     const uid = parseInt(req.params.userId);
     if (req.user.id !== uid && req.user.roleId !== 1) return res.status(403).json({ status: 'error', code: 403, message: 'Forbidden' });
     const r = await pool.query(
-      `SELECT certificate_id, donor_name, blood_group, donation_date, issued_at AS issued_date, revoked,
+`SELECT certificate_id, donor_name, blood_group, donation_date, issued_date AS issued_date, revoked,
               hospital_name, blood_bank_name, total_donations_at_issue
-       FROM certificates WHERE donor_id=$1 ORDER BY issued_date DESC`,
+           FROM certificates WHERE donor_id=$1 ORDER BY issued_date DESC`,
       [uid]
     );
     res.json({ status: 'success', code: 200, data: r.rows, message: 'Certificates' });
@@ -571,7 +571,7 @@ router.get('/verify/:code', async (req, res) => {
     const { code } = req.params;
     const r = await pool.query(
       `SELECT c.certificate_id, c.donor_name, c.blood_group, c.donation_date, c.component, c.units,
-              c.verification_code, c.issued_at AS issued_date, c.revoked,
+              c.verification_code, c.issued_date AS issued_date, c.revoked,
               c.hospital_name, c.blood_bank_name, c.total_donations_at_issue,
               u.full_name as donor_full_name
        FROM certificates c
