@@ -5,7 +5,7 @@ const pool = require('../Database/pg.js').getPool();
 const { auth, checkRole } = require('../Middleware/auth');
 const email = require('../services/email');
 
-const SIGNERS = 'Humnath, Suraj, Prashant';
+const SIGNERS = 'Humnath, Saurav, Prashant';
 const BACKEND_URL = process.env.BACKEND_PUBLIC_URL || process.env.APP_BASE_URL || 'https://backend-9x7p.onrender.com';
 const certLink = (id) => `${BACKEND_URL}/api/certificates/${id}/download`;
 const verifyLink = (code) => `${BACKEND_URL}/api/certificates/verify/${code}`;
