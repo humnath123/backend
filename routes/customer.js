@@ -518,8 +518,8 @@ router.get('/donations', auth, async (req, res) => {
          ${columns.has('notes') ? 'dr.notes' : 'NULL'} AS notes,
          ${columns.has('hospital_org_id') ? 'h.name' : 'NULL'} AS hospital_name,
          ${columns.has('hospital_org_id') ? 'h.type' : 'NULL'} AS hospital_type,
-         c.certificate_id, c.verification_code,
-         c.issued_at AS certificate_issued_at, c.revoked AS certificate_revoked
+c.certificate_id, c.verification_code,
+          c.issued_date AS certificate_issued_at, c.revoked AS certificate_revoked
        FROM donation_records dr
        ${hospitalJoin}
        LEFT JOIN certificates c
