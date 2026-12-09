@@ -519,9 +519,9 @@ router.get('/export/csv', [
 
       case 'overview':
         // Combined overview export
-        const donationsQ = `SELECT 'DONATION' as type, d.donation_id as id, d.donation_date as date, d.blood_group, d.component, d.units_donated as units, d.status, u.full_name as person, h.name as facility
-         FROM donations d JOIN users u ON u.user_id = d.donor_id LEFT JOIN hospitals h ON h.id = d.hospital_id
-         WHERE d.donation_date >= $1 AND d.donation_date <= $2`;
+        const donationsQ = `SELECT 'DONATION' as type, d.donation_id as id, d.collection_date as date, d.blood_group, d.component, d.units_donated as units, d.status, u.full_name as person, h.name as facility
+         FROM donations d JOIN users u ON u.user_id = d.donor_user_id LEFT JOIN hospitals h ON h.id = d.hospital_id
+         WHERE d.collection_date >= $1 AND d.collection_date <= $2`;
         const requestsQ = `SELECT 'REQUEST' as type, br.request_id as id, br.created_at as date, br.blood_group, br.component, br.units_requested as units, br.status, br.patient_name as person, h.name as facility
          FROM blood_requests br LEFT JOIN hospitals h ON h.id = br.hospital_id
          WHERE br.created_at >= $1 AND br.created_at <= $2`;
@@ -604,7 +604,7 @@ router.get('/export/pdf', [
         const stats = await pool.query(
           `SELECT 
             (SELECT COUNT(*) FROM users WHERE created_at BETWEEN $1 AND $2) as new_users,
-            (SELECT COUNT(*) FROM donations WHERE donation_date BETWEEN $1 AND $2 AND status='COMPLETED') as donations,
+            (SELECT COUNT(*) FROM donations WHERE collection_date BETWEEN $1 AND $2 AND status='COMPLETED') as donations,
             (SELECT COUNT(*) FROM blood_requests WHERE created_at BETWEEN $1 AND $2) as requests,
             (SELECT COUNT(*) FROM donation_camps WHERE camp_date BETWEEN $1 AND $2) as camps`,
           [fromDate, toDate]
@@ -619,10 +619,10 @@ router.get('/export/pdf', [
       case 'donations':
         drawSubHeader('Donations Summary');
         const d = await pool.query(
-          `SELECT d.donation_id, u.full_name, u.blood_group as donor_bg, d.blood_group, d.component, d.units_donated, d.donation_date, d.status
-           FROM donations d JOIN users u ON u.user_id = d.donor_id
-           WHERE d.donation_date BETWEEN $1 AND $2 AND d.status='COMPLETED'
-           ORDER BY d.donation_date DESC LIMIT 100`, [fromDate, toDate]);
+          `SELECT d.donation_id, u.full_name, u.blood_group as donor_bg, d.blood_group, d.component, d.units_donated, d.collection_date as donation_date, d.status
+           FROM donations d JOIN users u ON u.user_id = d.donor_user_id
+           WHERE d.collection_date BETWEEN $1 AND $2 AND d.status='COMPLETED'
+           ORDER BY d.collection_date DESC LIMIT 100`, [fromDate, toDate]);
         columns = ['ID', 'Donor', 'Donor BG', 'Blood Group', 'Component', 'Units', 'Date', 'Status'];
         data = d.rows.map(r => [r.donation_id, r.full_name, r.donor_bg, r.blood_group, r.component, r.units_donated, r.donation_date, r.status]);
         break;
