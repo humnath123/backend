@@ -1,5 +1,6 @@
 const { query } = require('../Database/pg.js');
 const { httpError } = require('../Utils/httpError');
+const { getEligibilitySqlFragment, DEFAULT_DONATION_INTERVAL_DAYS } = require('../Utils/donorEligibility');
 
 /**
  * Data access for the features that distinguish eBlood: demand forecasting,
@@ -169,7 +170,7 @@ async function eligibleDonors({ bloodGroup, latitude, longitude, radiusKm, limit
          AND u.blood_group = ANY($1::varchar[])
          AND COALESCE(ps.allow_emergency_broadcast, TRUE) = TRUE
          AND COALESCE(ps.share_location, TRUE) = TRUE
-         AND (dp.next_eligible_date IS NULL OR dp.next_eligible_date <= CURRENT_DATE)
+         AND (${getEligibilitySqlFragment('u', DEFAULT_DONATION_INTERVAL_DAYS)})
      ) candidates
      WHERE distance_km <= $4
      ORDER BY distance_km

@@ -225,27 +225,12 @@ const APPOINTMENT_SELECT = `
  * @returns {Promise<Date|null>}
  */
 async function nextEligibleDate(client, userId) {
-  const r = await client.query(
-    `SELECT GREATEST(
-              u.last_donation_date + ($2 || ' days')::interval,
-              dp.next_eligible_date::timestamp
-            ) AS next_eligible
-     FROM users u
-     LEFT JOIN donor_profiles dp ON dp.user_id = u.user_id
-     WHERE u.user_id = $1`,
-    [userId, DONATION_INTERVAL_DAYS]
-  );
-  return r.rows.length ? r.rows[0].next_eligible : null;
+  return getNextEligibleDateFromDb(client, userId, DEFAULT_DONATION_INTERVAL_DAYS);
 }
 
 async function createAppointment(userId, data) {
   return withTransaction(async (client) => {
-    const eligible = await nextEligibleDate(client, userId);
-    if (eligible && new Date(eligible) > new Date(data.scheduledAt)) {
-      throw httpError(409, `You can donate again from ${new Date(eligible).toISOString().slice(0, 10)}.`, {
-        nextEligibleDate: new Date(eligible).toISOString(),
-      });
-    }
+    await validateDonorEligibility(client, userId, data.scheduledAt);
 
     try {
       const r = await client.query(
@@ -322,10 +307,7 @@ async function updateAppointment(userId, appointmentId, patch) {
       );
     } else {
       if (patch.scheduledAt) {
-        const eligible = await nextEligibleDate(client, userId);
-        if (eligible && new Date(eligible) > new Date(patch.scheduledAt)) {
-          throw httpError(409, 'That date is before your next eligible donation date.');
-        }
+        await validateDonorEligibility(client, userId, patch.scheduledAt);
       }
 
       const fields = [];
