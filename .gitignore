@@ -37,6 +37,9 @@ coverage/
 .DS_Store
 Thumbs.db
 
+# Secrets documentation (keep locally only)
+SECRETS.md
+
 # Build/Output
 dist/
 build/

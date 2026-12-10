@@ -580,7 +580,7 @@ async function setAppointmentStatus(hospitalId, appointmentId, action, { note, a
 }
 
 module.exports = {
-  DONATION_INTERVAL_DAYS,
+  DONATION_INTERVAL_DAYS: DEFAULT_DONATION_INTERVAL_DAYS,
   listFavorites,
   addFavorite,
   removeFavorite,
