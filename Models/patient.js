@@ -1,6 +1,7 @@
 const { query } = require('../Database/pg.js');
 const { withTransaction } = require('../Utils/transaction');
 const { httpError } = require('../Utils/httpError');
+const { getNextEligibleDateFromDb, DEFAULT_DONATION_INTERVAL_DAYS, validateDonorEligibility } = require('../Utils/donorEligibility');
 
 /**
  * Data access for the patient and donor dashboard: saved hospitals, emergency
@@ -10,8 +11,6 @@ const { httpError } = require('../Utils/httpError');
  * Every function takes the user id from the verified JWT and filters by it, so
  * a wrong id can only ever return nothing rather than someone else's data.
  */
-
-const DONATION_INTERVAL_DAYS = parseInt(process.env.DONATION_INTERVAL_DAYS, 10) || 90;
 
 const runner = (client) => client || { query };
 

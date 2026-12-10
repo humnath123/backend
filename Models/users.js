@@ -1,5 +1,6 @@
 const pool = require('../Database/pg.js').getPool();
 const bcrypt = require('bcryptjs');
+const { getEligibilitySqlFragment, DEFAULT_DONATION_INTERVAL_DAYS } = require('../Utils/donorEligibility');
 
 /**
  * Normalize a row by converting keys to lowercase
@@ -612,8 +613,8 @@ async function findAvailableDonors(bloodGroup, options = {}) {
       paramIndex++;
     }
     
-    // Filter by next eligible donation date (56 days for whole blood)
-    inner += ` AND (u.last_donation_date IS NULL OR u.last_donation_date <= CURRENT_DATE - INTERVAL '56 days')`;
+    // Filter by next eligible donation date
+    inner += ` AND ${getEligibilitySqlFragment('u', DEFAULT_DONATION_INTERVAL_DAYS)}`;
     
     // distance_km is a computed column: PostgreSQL does not accept a SELECT
     // alias in WHERE/HAVING, so the radius filter wraps the inner query.
